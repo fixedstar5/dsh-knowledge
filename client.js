@@ -1,0 +1,1076 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-knowledge',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useRef, useMemo, useCallback } = React
+
+    const API = 'dsh-knowledge/api'
+    const DOC_RE = /\.(md|markdown)$/i
+
+    function parentOf(value) {
+      const index = value.lastIndexOf('/')
+      return index < 0 ? '' : value.slice(0, index)
+    }
+
+    function baseOf(value) {
+      const index = value.lastIndexOf('/')
+      return index < 0 ? value : value.slice(index + 1)
+    }
+
+    async function request(route, init) {
+      const options = Object.assign({}, init)
+      options.headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {})
+      const response = await fetch(API + route, options)
+      const text = await response.text()
+      let data = {}
+      try {
+        data = text ? JSON.parse(text) : {}
+      } catch {
+        data = { error: { code: 'BAD_RESPONSE', message: text.slice(0, 400) } }
+      }
+      if (!response.ok) {
+        const error = new Error((data.error && data.error.message) || `HTTP ${response.status}`)
+        error.code = (data.error && data.error.code) || 'HTTP_ERROR'
+        error.status = response.status
+        error.payload = data
+        throw error
+      }
+      return data
+    }
+
+    function getJson(route) {
+      return request(route)
+    }
+
+    function postJson(route, body) {
+      return request(route, { method: 'POST', body: JSON.stringify(body) })
+    }
+
+    // ---------------------------------------------------------------- markdown
+
+    function slugify(text) {
+      return String(text)
+        .trim()
+        .toLowerCase()
+        .replace(/[^\w\u4e00-\u9fa5-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+    }
+
+    function inline(text, actions) {
+      const nodes = []
+      let buffer = ''
+      let i = 0
+      const flush = () => {
+        if (buffer) {
+          nodes.push(buffer)
+          buffer = ''
+        }
+      }
+      while (i < text.length) {
+        const rest = text.slice(i)
+        if (text[i] === '`') {
+          const end = text.indexOf('`', i + 1)
+          if (end > i) {
+            flush()
+            nodes.push(h('code', { key: `c${nodes.length}`, className: 'dsk-inline-code' }, text.slice(i + 1, end)))
+            i = end + 1
+            continue
+          }
+        }
+        if (rest.startsWith('**')) {
+          const end = text.indexOf('**', i + 2)
+          if (end > i) {
+            flush()
+            nodes.push(h('strong', { key: `s${nodes.length}` }, inline(text.slice(i + 2, end), actions)))
+            i = end + 2
+            continue
+          }
+        }
+        if (rest.startsWith('~~')) {
+          const end = text.indexOf('~~', i + 2)
+          if (end > i) {
+            flush()
+            nodes.push(h('del', { key: `d${nodes.length}` }, inline(text.slice(i + 2, end), actions)))
+            i = end + 2
+            continue
+          }
+        }
+        if (text[i] === '*') {
+          const end = text.indexOf('*', i + 1)
+          if (end > i + 1) {
+            flush()
+            nodes.push(h('em', { key: `e${nodes.length}` }, inline(text.slice(i + 1, end), actions)))
+            i = end + 1
+            continue
+          }
+        }
+        if (rest.startsWith('[[')) {
+          const end = text.indexOf(']]', i + 2)
+          if (end > i) {
+            flush()
+            const name = text.slice(i + 2, end)
+            nodes.push(
+              h(
+                'a',
+                {
+                  key: `w${nodes.length}`,
+                  href: '#',
+                  className: 'dsk-wikilink',
+                  onClick: (event) => {
+                    event.preventDefault()
+                    actions.wiki(name)
+                  },
+                },
+                name,
+              ),
+            )
+            i = end + 2
+            continue
+          }
+        }
+        if (rest.startsWith('![')) {
+          const close = text.indexOf(']', i + 2)
+          if (close > i && text[close + 1] === '(') {
+            const end = text.indexOf(')', close + 2)
+            if (end > 0) {
+              flush()
+              nodes.push(h('span', { key: `i${nodes.length}`, className: 'dsk-image' }, `图片：${text.slice(i + 2, close) || text.slice(close + 2, end)}（未预览）`))
+              i = end + 1
+              continue
+            }
+          }
+        }
+        if (text[i] === '[') {
+          const close = text.indexOf(']', i + 1)
+          if (close > i && text[close + 1] === '(') {
+            const end = text.indexOf(')', close + 2)
+            if (end > 0) {
+              flush()
+              const label = text.slice(i + 1, close)
+              const href = text.slice(close + 2, end).trim()
+              nodes.push(
+                h(
+                  'a',
+                  {
+                    key: `a${nodes.length}`,
+                    href,
+                    className: 'dsk-link',
+                    onClick: (event) => {
+                      event.preventDefault()
+                      actions.link(href)
+                    },
+                  },
+                  inline(label, actions),
+                ),
+              )
+              i = end + 1
+              continue
+            }
+          }
+        }
+        buffer += text[i]
+        i += 1
+      }
+      flush()
+      return nodes
+    }
+
+    function splitRow(line) {
+      return line
+        .replace(/^\s*\|/, '')
+        .replace(/\|\s*$/, '')
+        .split('|')
+        .map((cell) => cell.trim())
+    }
+
+    function parseBlocks(source) {
+      const text = String(source || '').replace(/\r\n/g, '\n')
+      const lines = text.split('\n')
+      const blocks = []
+      let i = 0
+      if (lines[0] === '---') {
+        const end = lines.indexOf('---', 1)
+        if (end > 0) {
+          blocks.push({ type: 'meta', lines: lines.slice(1, end) })
+          i = end + 1
+        }
+      }
+      while (i < lines.length) {
+        const line = lines[i]
+        if (!line.trim()) {
+          i += 1
+          continue
+        }
+        const fence = line.match(/^(`{3,}|~{3,})(.*)$/)
+        if (fence) {
+          const marker = fence[1]
+          const info = (fence[2] || '').trim()
+          const lang = info.split(/\s+/)[0] || ''
+          const closing = new RegExp(`^${marker[0]}{${marker.length},}\\s*$`)
+          const code = []
+          i += 1
+          while (i < lines.length && !closing.test(lines[i])) {
+            code.push(lines[i])
+            i += 1
+          }
+          i += 1
+          blocks.push({ type: 'code', lang, text: code.join('\n') })
+          continue
+        }
+        const heading = line.match(/^(#{1,6})\s+(.*)$/)
+        if (heading) {
+          blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() })
+          i += 1
+          continue
+        }
+        if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+          blocks.push({ type: 'hr' })
+          i += 1
+          continue
+        }
+        if (/^\s*>/.test(line)) {
+          const quote = []
+          while (i < lines.length && /^\s*>/.test(lines[i])) {
+            quote.push(lines[i].replace(/^\s*>\s?/, ''))
+            i += 1
+          }
+          blocks.push({ type: 'quote', text: quote.join('\n') })
+          continue
+        }
+        if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
+          const items = []
+          while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
+            const match = lines[i].match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/)
+            items.push({ indent: match[1].length, ordered: /\d/.test(match[2]), text: match[3] })
+            i += 1
+          }
+          blocks.push({ type: 'list', items })
+          continue
+        }
+        if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1])) {
+          const header = splitRow(line)
+          i += 2
+          const rows = []
+          while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+            rows.push(splitRow(lines[i]))
+            i += 1
+          }
+          blocks.push({ type: 'table', header, rows })
+          continue
+        }
+        const paragraph = [line]
+        i += 1
+        while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*>|\s*([-*+]|\d+\.)\s)/.test(lines[i])) {
+          paragraph.push(lines[i])
+          i += 1
+        }
+        blocks.push({ type: 'paragraph', text: paragraph.join('\n') })
+      }
+      return blocks
+    }
+
+    function renderList(items, actions) {
+      const roots = []
+      const stack = [{ indent: -1, node: { children: roots } }]
+      for (const item of items) {
+        while (stack.length > 1 && item.indent <= stack[stack.length - 1].indent) stack.pop()
+        const entry = { ordered: item.ordered, text: item.text, children: [] }
+        stack[stack.length - 1].node.children.push(entry)
+        stack.push({ indent: item.indent, node: entry })
+      }
+      const renderNodes = (nodes) =>
+        nodes.map((node, index) => {
+          const Tag = node.ordered ? 'ol' : 'ul'
+          return h(
+            Tag,
+            { key: `l${index}`, className: 'dsk-list' },
+            h('li', { key: 'li' }, inline(node.text, actions), node.children.length ? renderNodes(node.children) : null),
+          )
+        })
+      return renderNodes(roots)
+    }
+
+    function Markdown({ content, actions }) {
+      const blocks = useMemo(() => parseBlocks(content), [content])
+      return h(
+        'div',
+        { className: 'dsk-md' },
+        blocks.map((block, index) => {
+          const key = `b${index}`
+          if (block.type === 'meta') {
+            return h(
+              'details',
+              { key, className: 'dsk-meta' },
+              h('summary', null, 'frontmatter'),
+              h('pre', null, block.lines.join('\n')),
+            )
+          }
+          if (block.type === 'heading') {
+            const Tag = `h${Math.min(block.level, 6)}`
+            return h(Tag, { key, id: slugify(block.text) }, inline(block.text, actions))
+          }
+          if (block.type === 'code') {
+            return h(
+              'pre',
+              { key, className: 'dsk-codeblock' },
+              h('code', { 'data-lang': block.lang || undefined }, block.text),
+            )
+          }
+          if (block.type === 'hr') return h('hr', { key, className: 'dsk-hr' })
+          if (block.type === 'quote') return h('blockquote', { key, className: 'dsk-quote' }, inline(block.text, actions))
+          if (block.type === 'list') return h('div', { key, className: 'dsk-list-wrap' }, renderList(block.items, actions))
+          if (block.type === 'table') {
+            return h(
+              'div',
+              { key, className: 'dsk-table-wrap' },
+              h(
+                'table',
+                { className: 'dsk-table' },
+                h('thead', null, h('tr', null, block.header.map((cell, ci) => h('th', { key: ci }, inline(cell, actions))))),
+                h(
+                  'tbody',
+                  null,
+                  block.rows.map((row, ri) =>
+                    h('tr', { key: ri }, row.map((cell, ci) => h('td', { key: ci }, inline(cell, actions)))),
+                  ),
+                ),
+              ),
+            )
+          }
+          return h('p', { key, className: 'dsk-p' }, inline(block.text, actions))
+        }),
+      )
+    }
+
+    // -------------------------------------------------------------------- css
+
+    const CSS = `
+.dsk-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 14px; }
+.dsk-toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex: none; }
+.dsk-title { font-weight: 600; margin-right: 4px; }
+.dsk-spacer { flex: 1; }
+.dsk-btn { appearance: none; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+.dsk-btn:hover { border-color: var(--dsw-alias-border-l2); }
+.dsk-btn:disabled { opacity: .5; cursor: default; }
+.dsk-btn-primary { background: transparent; border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.dsk-btn-primary:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsk-input { flex: 1; min-width: 80px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); border-radius: 6px; padding: 5px 9px; font-size: 13px; outline: none; }
+.dsk-input:focus { border-color: var(--dsw-alias-brand-primary); }
+.dsk-body { display: flex; flex: 1; min-height: 0; }
+.dsk-side { width: 268px; flex: none; border-right: 1px solid var(--dsw-alias-border-l1); overflow: auto; padding: 8px 4px 24px; }
+.dsk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dsk-docbar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--dsk-border, var(--dsw-alias-border-l1)); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsk-content { flex: 1; overflow: auto; padding: 20px 28px 60px; }
+.dsk-row { display: flex; align-items: center; gap: 4px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+.dsk-row:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsk-row.dsk-active { background: var(--dsw-alias-bg-layer-2); }
+.dsk-caret { width: 12px; color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.dsk-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsk-hits { padding: 6px 8px; }
+.dsk-hit { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); padding: 6px 8px; border-radius: 5px; cursor: pointer; font-size: 12px; }
+.dsk-hit:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsk-hit-path { color: var(--dsw-alias-label-secondary); font-size: 11px; display: block; }
+.dsk-hit-line { color: var(--dsw-alias-label-secondary); margin-right: 4px; }
+.dsk-editor { width: 100%; height: 100%; min-height: 320px; resize: none; box-sizing: border-box; border: 0; outline: none; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; line-height: 1.65; padding: 16px 20px; tab-size: 2; }
+.dsk-md h1, .dsk-md h2, .dsk-md h3, .dsk-md h4 { line-height: 1.35; margin: 1.3em 0 .55em; }
+.dsk-md h1 { font-size: 22px; } .dsk-md h2 { font-size: 18px; } .dsk-md h3 { font-size: 16px; } .dsk-md h4 { font-size: 14px; }
+.dsk-md p { margin: .6em 0; line-height: 1.7; }
+.dsk-md ul, .dsk-md ol { margin: .5em 0; padding-left: 1.4em; line-height: 1.7; }
+.dsk-md li { margin: .2em 0; }
+.dsk-link, .dsk-wikilink { color: var(--dsw-alias-brand-primary, #7aa2ff); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.dsk-link:hover, .dsk-wikilink:hover { filter: brightness(1.15); }
+.dsk-inline-code { background: var(--dsw-alias-bg-layer-2); border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.dsk-codeblock { background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 12px 14px; overflow: auto; font-size: 12.5px; line-height: 1.6; }
+.dsk-codeblock code { font-family: ui-monospace, Consolas, monospace; }
+.dsk-quote { margin: .8em 0; padding: .2em 0 .2em 12px; border-left: 3px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
+.dsk-table-wrap { overflow: auto; margin: .8em 0; }
+.dsk-table { border-collapse: collapse; font-size: 13px; }
+.dsk-table th, .dsk-table td { border: 1px solid var(--dsw-alias-border-l1); padding: 5px 10px; text-align: left; }
+.dsk-table th { background: var(--dsw-alias-bg-layer-1); }
+.dsk-hr { border: 0; border-top: 1px solid var(--dsw-alias-border-l1); margin: 1.2em 0; }
+.dsk-meta { margin: .4em 0 1em; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsk-meta summary { cursor: pointer; }
+.dsk-meta pre { background: var(--dsw-alias-bg-layer-1); padding: 8px 10px; border-radius: 6px; overflow: auto; }
+.dsk-image { color: var(--dsw-alias-label-secondary); font-style: italic; }
+.dsk-empty { padding: 40px 24px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.8; }
+.dsk-error { margin: 10px 16px; padding: 8px 12px; border-radius: 6px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); font-size: 12px; white-space: pre-wrap; }
+.dsk-status { flex: none; display: flex; gap: 12px; padding: 6px 14px; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.dsk-modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.42); display: flex; align-items: center; justify-content: center; z-index: 40; }
+.dsk-modal { width: 420px; max-width: 90vw; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+.dsk-modal h3 { margin: 0 0 10px; font-size: 14px; }
+.dsk-modal-desc { color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.65; margin-bottom: 10px; }
+.dsk-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.dsk-ctx-mask { position: fixed; inset: 0; z-index: 60; }
+.dsk-ctx { position: fixed; min-width: 176px; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.32); }
+.dsk-ctx-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; padding: 7px 10px; border-radius: 5px; cursor: pointer; }
+.dsk-ctx-item:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsk-ctx-sep { height: 1px; margin: 4px 6px; background: var(--dsw-alias-border-l1); }
+.dsk-icon { display: block; }
+`
+
+    // ------------------------------------------------------------- components
+
+    function icon(size, active) {
+      const color = active ? 'var(--dsw-alias-brand-primary)' : 'currentColor'
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', className: 'dsk-icon', 'aria-hidden': true },
+        h('path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3H11v18H6.5A2.5 2.5 0 0 1 4 18.5z', stroke: color, strokeWidth: 1.6, strokeLinejoin: 'round' }),
+        h('path', { d: 'M20 5.5A2.5 2.5 0 0 0 17.5 3H13v18h4.5a2.5 2.5 0 0 0 2.5-2.5z', stroke: color, strokeWidth: 1.6, strokeLinejoin: 'round' }),
+      )
+    }
+
+    function PanelIcon({ size, active }) {
+      return icon(size || 16, !!active)
+    }
+
+    function Tree({ entries, depth, expanded, onToggle, onOpen, onPick, onContext, selected, picked }) {
+      const activePath = picked ? picked.path : selected
+      return h(
+        'div',
+        null,
+        entries.map((node) => {
+          if (node.type === 'dir') {
+            const open = expanded.has(node.path)
+            return h(
+              'div',
+              { key: node.path },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `dsk-row${activePath === node.path ? ' dsk-active' : ''}`,
+                  style: { paddingLeft: 8 + depth * 12 },
+                  onClick: () => {
+                    onPick(node)
+                    onToggle(node.path)
+                  },
+                  onContextMenu: (event) => {
+                    event.preventDefault()
+                    onContext(node, event)
+                  },
+                },
+                h('span', { className: 'dsk-caret' }, open ? '▾' : '▸'),
+                h('span', { className: 'dsk-node-name' }, node.name),
+              ),
+              open && node.children
+                ? h(Tree, { entries: node.children, depth: depth + 1, expanded, onToggle, onOpen, onPick, onContext, selected, picked })
+                : null,
+            )
+          }
+          return h(
+            'button',
+            {
+              key: node.path,
+              type: 'button',
+              className: `dsk-row${activePath === node.path ? ' dsk-active' : ''}`,
+              style: { paddingLeft: 8 + depth * 12 + 16 },
+              onClick: () => {
+                onPick(node)
+                onOpen(node.path)
+              },
+              onContextMenu: (event) => {
+                event.preventDefault()
+                onContext(node, event)
+              },
+            },
+            h('span', { className: 'dsk-node-name' }, node.name.replace(DOC_RE, '')),
+          )
+        }),
+      )
+    }
+
+    function Modal({ title, value, placeholder, confirmText, description, showInput = true, onChange, onCancel, onConfirm }) {
+      const inputRef = useRef(null)
+      useEffect(() => {
+        if (showInput && inputRef.current) inputRef.current.focus()
+      }, [])
+      return h(
+        'div',
+        { className: 'dsk-modal-mask', onClick: onCancel },
+        h(
+          'div',
+          { className: 'dsk-modal', onClick: (event) => event.stopPropagation() },
+          h('h3', null, title),
+          description ? h('div', { className: 'dsk-modal-desc' }, description) : null,
+          showInput
+            ? h('input', {
+                ref: inputRef,
+                className: 'dsk-input',
+                value,
+                placeholder,
+                onChange: (event) => onChange(event.target.value),
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter') onConfirm()
+                  if (event.key === 'Escape') onCancel()
+                },
+              })
+            : null,
+          h(
+            'div',
+            { className: 'dsk-modal-actions' },
+            h('button', { type: 'button', className: 'dsk-btn', onClick: onCancel }, '取消'),
+            h('button', { type: 'button', className: 'dsk-btn dsk-btn-primary', onClick: onConfirm }, confirmText || '确定'),
+          ),
+        ),
+      )
+    }
+
+    function ContextMenu({ x, y, items, onClose }) {
+      const width = 200
+      const height = items.length * 34 + 10
+      const left = Math.max(8, Math.min(x, (window.innerWidth || 1200) - width - 8))
+      const top = Math.max(8, Math.min(y, (window.innerHeight || 800) - height - 8))
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') onClose()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [onClose])
+      return h(
+        'div',
+        {
+          className: 'dsk-ctx-mask',
+          onClick: onClose,
+          onContextMenu: (event) => {
+            event.preventDefault()
+            onClose()
+          },
+        },
+        h(
+          'div',
+          { className: 'dsk-ctx', style: { left, top }, onClick: (event) => event.stopPropagation() },
+          items.map((item, index) =>
+            item === '-'
+              ? h('div', { key: `sep${index}`, className: 'dsk-ctx-sep' })
+              : h(
+                  'button',
+                  {
+                    key: `item${index}`,
+                    type: 'button',
+                    className: 'dsk-ctx-item',
+                    onClick: () => {
+                      onClose()
+                      item.onClick()
+                    },
+                  },
+                  item.label,
+                ),
+          ),
+        ),
+      )
+    }
+
+    function KnowledgePanel() {
+      const [status, setStatus] = useState(null)
+      const [entries, setEntries] = useState([])
+      const [expanded, setExpanded] = useState(() => new Set())
+      const [selected, setSelected] = useState(null)
+      const [picked, setPicked] = useState(null)
+      const [doc, setDoc] = useState(null)
+      const [mode, setMode] = useState('view')
+      const [draft, setDraft] = useState('')
+      const [dirty, setDirty] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState(null)
+      const [notice, setNotice] = useState(null)
+      const [query, setQuery] = useState('')
+      const [hits, setHits] = useState(null)
+      const [modal, setModal] = useState(null)
+      const [menu, setMenu] = useState(null)
+
+      const selectedRef = useRef(null)
+      selectedRef.current = selected
+
+      const refresh = useCallback(async (pathValue) => {
+        try {
+          const tree = await getJson(`/tree?path=${encodeURIComponent(pathValue || '')}`)
+          setEntries(tree.entries || [])
+        } catch (err) {
+          setError(err.message)
+        }
+      }, [])
+
+      useEffect(() => {
+        let alive = true
+        ;(async () => {
+          try {
+            const info = await getJson('/status')
+            if (!alive) return
+            setStatus(info)
+            await refresh('')
+          } catch (err) {
+            if (alive) setError(`无法连接知识库服务：${err.message}`)
+          }
+        })()
+        return () => {
+          alive = false
+        }
+      }, [refresh])
+
+      const openFile = useCallback(async (pathValue) => {
+        setBusy(true)
+        setError(null)
+        try {
+          const file = await getJson(`/file?path=${encodeURIComponent(pathValue)}`)
+          setSelected(pathValue)
+          setPicked({ path: pathValue, type: 'file' })
+          setDoc(file)
+          setDraft(file.content)
+          setDirty(false)
+          setMode('view')
+          setHits(null)
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy(false)
+        }
+      }, [])
+
+      const save = useCallback(async () => {
+        if (!selected) return
+        setBusy(true)
+        setError(null)
+        try {
+          await postJson('/file', { path: selected, content: draft, expectedMtime: doc ? doc.mtime : undefined })
+          const fresh = await getJson(`/file?path=${encodeURIComponent(selected)}`)
+          setDoc(fresh)
+          setDraft(fresh.content)
+          setDirty(false)
+          setMode('view')
+          setNotice('已保存')
+          setTimeout(() => setNotice(null), 1500)
+        } catch (err) {
+          if (err.code === 'CONFLICT') {
+            setError('文件在打开后已被其他程序修改。请先「重新载入」，或再次保存以覆盖。')
+          } else {
+            setError(err.message)
+          }
+        } finally {
+          setBusy(false)
+        }
+      }, [selected, draft, doc])
+
+      const toggleExpand = useCallback((pathValue) => {
+        setExpanded((prev) => {
+          const next = new Set(prev)
+          if (next.has(pathValue)) next.delete(pathValue)
+          else next.add(pathValue)
+          return next
+        })
+      }, [])
+
+      const pickNode = useCallback((node) => {
+        setPicked({ path: node.path, type: node.type })
+      }, [])
+
+      const openContext = useCallback((node, event) => {
+        setPicked({ path: node.path, type: node.type })
+        setMenu({ x: event.clientX, y: event.clientY, node })
+      }, [])
+
+      const doSearch = useCallback(async (value) => {
+        const q = value.trim()
+        if (!q) {
+          setHits(null)
+          return
+        }
+        try {
+          const found = await getJson(`/search?q=${encodeURIComponent(q)}&limit=50`)
+          setHits(found.hits || [])
+        } catch (err) {
+          setError(err.message)
+        }
+      }, [])
+
+      useEffect(() => {
+        if (!query.trim()) {
+          setHits(null)
+          return undefined
+        }
+        const timer = setTimeout(() => doSearch(query), 260)
+        return () => clearTimeout(timer)
+      }, [query, doSearch])
+
+      useEffect(() => {
+        const onKey = (event) => {
+          const ctrl = event.ctrlKey || event.metaKey
+          if (ctrl && event.key.toLowerCase() === 's') {
+            event.preventDefault()
+            if (mode === 'edit') save()
+          }
+          if (ctrl && event.key.toLowerCase() === 'e') {
+            event.preventDefault()
+            setMode((prev) => (prev === 'edit' ? 'view' : 'edit'))
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [mode, save])
+
+      const resolveLink = useCallback(
+        (href) => {
+          if (/^[a-z]+:/i.test(href) || href.startsWith('#')) {
+            if (href.startsWith('#')) return
+            window.open(href, '_blank', 'noopener')
+            return
+          }
+          const [rawPath, anchor] = href.split('#')
+          if (!rawPath) return
+          const baseDir = (selected || '').includes('/') ? selected.slice(0, selected.lastIndexOf('/')) : ''
+          const parts = rawPath.startsWith('/') ? rawPath.slice(1).split('/') : `${baseDir}/${rawPath}`.split('/')
+          const stack = []
+          for (const part of parts) {
+            if (!part || part === '.') continue
+            if (part === '..') stack.pop()
+            else stack.push(part)
+          }
+          let target = stack.join('/')
+          if (!DOC_RE.test(target)) target = `${target}.md`
+          openFile(target).then(() => {
+            if (anchor) {
+              const element = document.getElementById(anchor)
+              if (element && element.scrollIntoView) element.scrollIntoView({ block: 'start' })
+            }
+          })
+        },
+        [openFile, selected],
+      )
+
+      const openWiki = useCallback(
+        async (name) => {
+          const wanted = name.trim().toLowerCase()
+          const matches = []
+          const scan = (nodes) => {
+            for (const node of nodes) {
+              if (node.type === 'dir' && node.children) scan(node.children)
+              else if (node.type === 'file') {
+                const base = node.name.replace(DOC_RE, '').toLowerCase()
+                if (base === wanted || node.path.toLowerCase() === wanted) matches.push(node)
+              }
+            }
+          }
+          scan(entries)
+          if (matches.length >= 1) {
+            await openFile(matches[0].path)
+            return
+          }
+          setModal({ kind: 'new', title: `新建页面「${name}」`, value: `${name}.md`, placeholder: '相对路径，例如 01-入门/新页面.md', confirm: '新建' })
+        },
+        [entries, openFile],
+      )
+
+      const actions = useMemo(() => ({ link: resolveLink, wiki: openWiki }), [resolveLink, openWiki])
+
+      const runImport = useCallback(async () => {
+        setBusy(true)
+        setError(null)
+        try {
+          const result = await postJson('/import', {})
+          setNotice(`导入完成：新增 ${result.imported}，更新 ${result.updated}，跳过 ${result.skipped}，冲突 ${result.conflicts.length}`)
+          await refresh('')
+          setTimeout(() => setNotice(null), 6000)
+        } catch (err) {
+          setError(`导入失败：${err.message}`)
+        } finally {
+          setBusy(false)
+        }
+      }, [refresh])
+
+      const submitModal = useCallback(async () => {
+        if (!modal) return
+        if (modal.kind === 'import') {
+          setModal(null)
+          await runImport()
+          return
+        }
+        const node = modal.target || picked || (selected ? { path: selected, type: 'file' } : null)
+        if (modal.kind === 'delete') {
+          if (!node) return
+          setBusy(true)
+          setError(null)
+          try {
+            await postJson('/delete', { path: node.path })
+            const inside = selected && (selected === node.path || (node.type === 'dir' && selected.startsWith(`${node.path}/`)))
+            if (inside) {
+              setSelected(null)
+              setDoc(null)
+              setMode('view')
+              setDraft('')
+              setDirty(false)
+            }
+            setPicked(null)
+            setModal(null)
+            await refresh('')
+          } catch (err) {
+            setError(err.message)
+          } finally {
+            setBusy(false)
+          }
+          return
+        }
+        const value = (modal.value || '').trim()
+        if (!value) return
+        if (modal.kind === 'rename' && (value.includes('/') || value.includes('\\'))) {
+          setError('重命名只改名称，不要包含目录；父目录保持不变。')
+          return
+        }
+        setBusy(true)
+        setError(null)
+        try {
+          if (modal.kind === 'new') {
+            const target = DOC_RE.test(value) ? value : `${value}.md`
+            await postJson('/file', { path: target, content: `# ${value.replace(DOC_RE, '').split('/').pop()}\n\n` })
+            await refresh('')
+            await openFile(target)
+          } else if (modal.kind === 'mkdir') {
+            await postJson('/mkdir', { path: value })
+            await refresh('')
+            setExpanded((prev) => new Set(prev).add(value))
+            setPicked({ path: value, type: 'dir' })
+          } else if (modal.kind === 'rename' && node) {
+            const parent = parentOf(node.path)
+            let dest = parent ? `${parent}/${value}` : value
+            if (node.type === 'dir') {
+              await postJson('/rename', { from: node.path, to: dest })
+              const movedDoc = selected && selected.startsWith(`${node.path}/`) ? `${dest}${selected.slice(node.path.length)}` : null
+              setPicked({ path: dest, type: 'dir' })
+              await refresh('')
+              if (movedDoc) await openFile(movedDoc)
+              else setExpanded((prev) => new Set(prev).add(dest))
+            } else {
+              if (!DOC_RE.test(dest)) dest = `${dest}.md`
+              await postJson('/rename', { from: node.path, to: dest })
+              await refresh('')
+              if (selected === node.path) await openFile(dest)
+              else setPicked({ path: dest, type: 'file' })
+            }
+          }
+          setModal(null)
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy(false)
+        }
+      }, [modal, picked, selected, refresh, openFile, runImport])
+
+      const menuItems = (node) => {
+        if (node.type === 'dir') {
+          return [
+            { label: '新建页面', onClick: () => setModal({ kind: 'new', title: `在 ${node.name} 下新建页面`, value: `${node.path}/`, placeholder: '相对路径，例如 新页面.md', confirm: '新建' }) },
+            { label: '新建文件夹', onClick: () => setModal({ kind: 'mkdir', title: `在 ${node.name} 下新建文件夹`, value: `${node.path}/`, placeholder: '文件夹相对路径', confirm: '创建' }) },
+            '-',
+            { label: '重命名文件夹', onClick: () => setModal({ kind: 'rename', target: node, title: '重命名文件夹', value: baseOf(node.path), description: `只改文件夹名称，位置不变${parentOf(node.path) ? `（仍在 ${parentOf(node.path)} 下）` : '（仍在根目录）'}。`, confirm: '重命名' }) },
+            { label: '删除文件夹', onClick: () => setModal({ kind: 'delete', target: node, title: '删除文件夹', description: `将把目录 ${node.path} 及其全部内容移到 _meta/.trash/，不会立即物理删除。`, confirm: '删除' }) },
+          ]
+        }
+        return [
+          { label: '打开', onClick: () => openFile(node.path) },
+          { label: '重命名文件', onClick: () => setModal({ kind: 'rename', target: node, title: '重命名文件', value: baseOf(node.path), placeholder: '新文件名', description: '只改文件名，位置不变。', confirm: '重命名' }) },
+          '-',
+          { label: '删除页面', onClick: () => setModal({ kind: 'delete', target: node, title: '删除页面', description: `将把 ${node.path} 移到 _meta/.trash/，不会立即物理删除。`, confirm: '删除' }) },
+        ]
+      }
+
+      const target = picked || (selected ? { path: selected, type: 'file' } : null)
+      const title = target ? target.path.split('/').pop().replace(DOC_RE, '') : '知识库'
+
+      return h(
+        'div',
+        { className: 'dsk-panel' },
+        h('style', null, CSS),
+        h(
+          'div',
+          { className: 'dsk-toolbar' },
+          h('span', { className: 'dsk-title' }, title),
+          h('input', {
+            className: 'dsk-input',
+            style: { maxWidth: 260 },
+            placeholder: '搜索知识库…',
+            value: query,
+            onChange: (event) => setQuery(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') doSearch(query)
+            },
+          }),
+          h('span', { className: 'dsk-spacer' }),
+          h('button', {
+            type: 'button',
+            className: 'dsk-btn',
+            disabled: busy,
+            onClick: () => {
+              let base = ''
+              if (picked && picked.type === 'dir') base = `${picked.path}/`
+              else if (selected && selected.includes('/')) base = `${selected.slice(0, selected.lastIndexOf('/'))}/`
+              setModal({ kind: 'new', title: '新建页面', value: base, placeholder: '相对路径，例如 01-入门/新页面.md', confirm: '新建' })
+            },
+          }, '新建'),
+          h('button', {
+            type: 'button',
+            className: 'dsk-btn',
+            disabled: busy,
+            onClick: () =>
+              setModal({
+                kind: 'import',
+                title: '导入内置文档',
+                description: '把 DSH 自带的官方中文文档复制到 reference/。已手改过的页面会被跳过，不会覆盖。首次约 100 篇。',
+                confirm: '开始导入',
+              }),
+          }, '导入内置文档'),
+          mode === 'edit'
+            ? h(
+                React.Fragment,
+                null,
+                h('button', {
+                  type: 'button',
+                  className: 'dsk-btn',
+                  disabled: busy,
+                  onClick: () => {
+                    setDraft(doc ? doc.content : '')
+                    setDirty(false)
+                    setMode('view')
+                  },
+                }, '取消'),
+                h('button', { type: 'button', className: 'dsk-btn dsk-btn-primary', disabled: busy, onClick: save }, dirty ? '保存 *' : '保存'),
+              )
+            : h('button', {
+                type: 'button',
+                className: 'dsk-btn',
+                disabled: !selected || (target && target.type === 'dir'),
+                onClick: () => setMode('edit'),
+              }, '编辑'),
+        ),
+        error ? h('div', { className: 'dsk-error' }, error) : null,
+        notice ? h('div', { className: 'dsk-error', style: { borderColor: 'var(--dsw-alias-border-l1)', color: 'var(--dsw-alias-label-secondary)' } }, notice) : null,
+        h(
+          'div',
+          { className: 'dsk-body' },
+          h(
+            'div',
+            { className: 'dsk-side' },
+            hits
+              ? h(
+                  'div',
+                  { className: 'dsk-hits' },
+                  hits.length === 0
+                    ? h('div', { className: 'dsk-empty' }, '没有匹配。')
+                    : hits.map((hit, index) =>
+                        h(
+                          'button',
+                          {
+                            key: `${hit.path}:${hit.line}:${index}`,
+                            type: 'button',
+                            className: 'dsk-hit',
+                            onClick: () => openFile(hit.path),
+                          },
+                          h('span', { className: 'dsk-hit-path' }, hit.path),
+                          h('span', { className: 'dsk-hit-line' }, `${hit.line}`),
+                          hit.text,
+                        ),
+                      ),
+                )
+              : h(Tree, {
+                  entries,
+                  depth: 0,
+                  expanded,
+                  onToggle: toggleExpand,
+                  onOpen: openFile,
+                  onPick: pickNode,
+                  onContext: openContext,
+                  selected,
+                  picked,
+                }),
+          ),
+          h(
+            'div',
+            { className: 'dsk-main' },
+            h(
+              'div',
+              { className: 'dsk-docbar' },
+              h('span', null, selected || '未选择页面'),
+              h('span', { className: 'dsk-spacer' }),
+              doc ? h('span', null, `${Math.max(1, Math.round((doc.size || 0) / 1024))} KB · ${new Date(doc.mtime).toLocaleString()}`) : null,
+            ),
+            h(
+              'div',
+              { className: 'dsk-content' },
+              mode === 'edit' && selected
+                ? h('textarea', {
+                    className: 'dsk-editor',
+                    value: draft,
+                    spellCheck: false,
+                    onChange: (event) => {
+                      setDraft(event.target.value)
+                      setDirty(true)
+                    },
+                  })
+                : doc
+                  ? h(Markdown, { content: doc.content, actions })
+                  : h(
+                      'div',
+                      { className: 'dsk-empty' },
+                      status
+                        ? h(
+                            'div',
+                            null,
+                            h('div', null, '知识库根目录：'),
+                            h('code', null, status.root),
+                            h('div', { style: { marginTop: 8 } }, `${status.docs} 篇页面 · ${status.dirs} 个目录${status.tools ? ` · ${status.tools} 个 agent 工具` : ''}`),
+                            h('div', { style: { marginTop: 16 } }, '左侧选择一篇页面开始阅读；点「编辑」修改，「Ctrl+S」保存。'),
+                            h('div', { style: { marginTop: 8 } }, '在文件或文件夹上点右键，可以重命名、删除、新建。'),
+                            h('div', { style: { marginTop: 8 } }, '想查 DSH 自己的文档，点「导入内置文档」。'),
+                          )
+                        : '正在连接知识库…',
+                    ),
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'dsk-status' },
+          h('span', null, status ? status.root : '未连接'),
+          h('span', { className: 'dsk-spacer' }),
+          h('span', null, busy ? '处理中…' : dirty ? '有未保存修改' : '就绪'),
+        ),
+        modal
+          ? h(Modal, {
+              title: modal.title,
+              value: modal.value,
+              placeholder: modal.placeholder,
+              confirmText: modal.confirm,
+              description: modal.description,
+              showInput: modal.kind === 'new' || modal.kind === 'rename' || modal.kind === 'mkdir',
+              onChange: (value) => setModal(Object.assign({}, modal, { value })),
+              onCancel: () => setModal(null),
+              onConfirm: submitModal,
+            })
+          : null,
+        menu
+          ? h(ContextMenu, {
+              x: menu.x,
+              y: menu.y,
+              items: menuItems(menu.node),
+              onClose: () => setMenu(null),
+            })
+          : null,
+      )
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        ctx.slots.inject('sidebar.panellist', () =>
+          ctx.slots.register(
+            { name: 'sidebar.panellist', id: 'knowledge', order: 30, label: () => '知识库' },
+            PanelIcon,
+          ),
+        )
+        ctx.slots.inject('main', () =>
+          ctx.slots.register({ name: 'main', key: 'knowledge' }, KnowledgePanel),
+        )
+      },
+    }
+  },
+})

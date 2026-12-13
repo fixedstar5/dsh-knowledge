@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "知识库",
+    "description": "在 DSH 内浏览、编辑和搜索 Markdown 知识库，文件直接存放在磁盘上。",
+    "detail": "docs/DETAIL.md"
+  }
+}

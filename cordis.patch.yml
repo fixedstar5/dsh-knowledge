@@ -1,0 +1,5 @@
+- insert:
+    - id: dsh-knowledge
+      name: 'dsh-knowledge'
+      config:
+        root: '~/.dsh/knowledge'

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Knowledge base",
+    "description": "Browse, edit and search a Markdown knowledge base inside DSH, stored as plain files on disk.",
+    "detail": "docs/DETAIL.md"
+  }
+}

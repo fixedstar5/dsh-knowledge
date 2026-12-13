@@ -1,0 +1,53 @@
+# dsh-knowledge
+
+在 DeepSeek Harness 内部浏览、编辑、搜索 Markdown 知识库的插件。
+
+文件就是磁盘上的普通 `.md`，不经过数据库，任何编辑器都能同时打开。
+
+## 特性
+
+- 独立主面板 + 侧边栏入口
+- 目录树、渲染视图、就地编辑、`Ctrl+S` 保存
+- 新建 / 重命名 / 删除（回收站）/ 全文搜索
+- 文件与文件夹各自独立的右键菜单：文件是「打开 / 重命名文件 / 删除页面」，文件夹是「新建页面 / 新建文件夹 / 重命名文件夹 / 删除文件夹」
+- 一键导入 DSH 内置官方中文文档到 `reference/`（本机实测 97 篇，增量同步，手改过的页面不会被覆盖）
+- 向 agent 暴露 `knowledge_list` / `knowledge_read` / `knowledge_write` / `knowledge_search`
+- 零运行时依赖：不 import 任何 `@deepseek-ai/*` 包，`dsh-tools` 缺失时自行注册工具定义
+
+## 安装
+
+在 DSH 的「插件」页面选择「添加插件」，指向本目录；或安装后由 Plugin Manager 链接本目录。
+安装即生效，无需重启。
+
+## 配置
+
+```yaml
+- insert:
+    - id: dsh-knowledge
+      name: 'dsh-knowledge'
+      config:
+        root: '~/.dsh/knowledge'
+        # docsRoot: 'D:\dsh\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh\docs'  # 可选，导入源
+        # maxFileBytes: 2097152
+```
+
+`root` 默认 `~/.dsh/knowledge`；写相对路径时按当前进程目录解析。目录会在首次启动时创建，并写入 `README.md` 与 `INDEX.md`。
+
+## 目录约定
+
+```
+knowledge/
+├── INDEX.md
+├── reference/       导入区，增量同步
+└── _meta/
+    ├── import-manifest.json
+    └── .trash/
+```
+
+## 限制
+
+- 只处理 `.md` / `.markdown` 文本；图片链接显示为占位文字。
+- 渲染器不执行原始 HTML。
+- 界面不会监听磁盘变化：外部改了文件，重新点开该页才会看到。
+- 保存带 `expectedMtime` 冲突检测，但只提示、不自动合并。
+- 删除进入 `_meta/.trash/`，不会自动清理。
