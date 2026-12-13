@@ -1,15 +1,39 @@
 # dsh-knowledge
 
-A DeepSeek Harness plugin that browses, edits and searches a Markdown knowledge base
-inside the app, stored as plain files on disk.
+A [DeepSeek Harness](https://github.com/deepseek-ai) plugin that browses, edits and searches a
+Markdown knowledge base inside the app. Files are plain `.md` on disk — no database, no external
+editor, no sync service.
+
+![Knowledge base panel](docs/preview.png)
 
 ## Features
 
-- Dedicated main panel with a sidebar entry
-- Directory tree, rendered view, in-place editor, `Ctrl+S` to save
-- Create / rename / delete (to trash) / full-text search
-- One-click import of DSH's bundled Chinese documentation into `reference/`
-- Exposes `knowledge_*` tools to the agent
+- **Dedicated panel** — a book icon in the sidebar opens a full-width knowledge base view.
+- **Tree + rendered view** — Markdown is rendered in place (headings, lists, tables, fenced code,
+  quotes, links); relative links and `[[wiki links]]` navigate inside the panel.
+- **In-place editor** — click *Edit*, type, press `Ctrl+S`. Saving re-reads the file from disk, so
+  what you see is what is stored.
+- **Context menus** — files and folders have separate menus. Rename changes only the name; the
+  parent directory stays put. Deleting moves the entry to `_meta/.trash/`.
+- **Full-text search** — results show `path:line` and open with one click.
+- **One-click import** — copies the Chinese documentation bundled with DSH into `reference/`.
+  Re-running is incremental: unchanged pages are skipped, hand-edited pages are never overwritten.
+- **Agent tools** — `knowledge_list`, `knowledge_read`, `knowledge_write`, `knowledge_search`
+  share the same implementation as the UI, so the assistant and the panel always agree.
+- **Zero runtime dependencies** — no `@deepseek-ai/*` import, no build step.
+
+## Install
+
+Requires DSH `>=0.3.0-rc.1` (Desktop or Web).
+
+1. Open **Plugins** in DSH and choose **Add plugin** → point it at this directory.
+2. The bundle is installed into the current profile and activated immediately; no restart.
+
+Manual equivalent:
+
+```bash
+dsh plugin add /path/to/dsh-knowledge
+```
 
 ## Configuration
 
@@ -18,5 +42,61 @@ inside the app, stored as plain files on disk.
     - id: dsh-knowledge
       name: 'dsh-knowledge'
       config:
-        root: '~/.dsh/knowledge'
+        root: '~/.dsh/knowledge'   # where pages live
+        # docsRoot: '...'          # override the bundled-docs source for import
+        # maxFileBytes: 2097152    # per-file read/write cap
 ```
+
+`root` defaults to `~/.dsh/knowledge`. The directory is created on first activation together with
+`README.md` and `INDEX.md`.
+
+## Layout
+
+```
+~/.dsh/knowledge/
+├── INDEX.md
+├── reference/                 imported docs (regenerated incrementally)
+└── _meta/
+    ├── import-manifest.json   hashes used by the incremental import
+    └── .trash/                deleted pages and folders
+```
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+S` | Save (while editing) |
+| `Ctrl+E` | Toggle edit / view |
+
+## Agent tools
+
+| Tool | Purpose |
+| --- | --- |
+| `knowledge_list` | List one directory |
+| `knowledge_read` | Read a page (byte-capped, reports truncation) |
+| `knowledge_write` | Overwrite or append to a page |
+| `knowledge_search` | Literal search returning `path:line: text` |
+
+Paths are relative to `root` and are rejected if they escape it.
+
+## Limitations
+
+- Markdown subset only; raw HTML is not executed.
+- Images are shown as placeholder text; binaries are not previewed.
+- The panel does not watch the filesystem — reopen a page to see external changes.
+- Saving checks the file's mtime and reports a conflict instead of merging.
+- The importer skips `upgrade-guide` and the four very large catalog files.
+
+## Development
+
+There is no build step: `index.js` is the Host half, `client.js` is a
+`window.__ModuleLoader__` bundle. After editing either file, re-apply the plugin row
+(**Plugins** → the row → enable) to recompose; client changes reach open pages through
+client HMR.
+
+Design notes and the verification log live in [DESIGN.md](DESIGN.md); the original
+research is in [PLAN.md](PLAN.md).
+
+## License
+
+MIT
