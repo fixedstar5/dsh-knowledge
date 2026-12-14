@@ -28,6 +28,11 @@ editor, no sync service.
 - **Task lists** — `- [ ]` / `- [x]` render as checkboxes; the doc bar shows character count.
 - **One-click import** — copies the Chinese documentation bundled with DSH into `reference/`.
   Re-running is incremental: unchanged pages are skipped, hand-edited pages are never overwritten.
+- **Import your own Markdown** — the toolbar *导入…* dialog can import picked files or a whole
+  folder (sub-directories preserved) into `imports/<timestamp>/`. `.md` / `.markdown` / `.txt`
+  are accepted (`.txt` becomes `.md`); up to 2 MB per file.
+- **Reading position** — each page remembers its scroll offset per knowledge root and restores
+  it when you come back (including after switching panels or restarting the app).
 - **Agent tools** — `knowledge_list`, `knowledge_read`, `knowledge_write`, `knowledge_search`
   share the same implementation as the UI, so the assistant and the panel always agree.
 - **Zero runtime dependencies** — no `@deepseek-ai/*` import, no build step.

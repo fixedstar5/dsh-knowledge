@@ -440,7 +440,7 @@ export function apply(ctx, config) {
     } catch {
       /* counts are diagnostic only */
     }
-    return { root, docs, dirs, initError, version: '0.2.0', tools: toolCount }
+    return { root, docs, dirs, initError, version: '0.3.0', tools: toolCount }
   }
 
   // ---- import: DSH bundled docs into reference/ ----
@@ -622,6 +622,65 @@ export function apply(ctx, config) {
     throw fail('IMPORT_UNAVAILABLE', `bundled docs not found; tried: ${candidates.join(' | ')}`)
   }
 
+  // ---- import user files (uploaded by the Client's file picker) ----
+
+  const IMPORTABLE = { '.md': '.md', '.markdown': '.md', '.txt': '.md' }
+
+  function safeImportName(name) {
+    const parts = name.replace(/\\/g, '/').split('/').filter((part) => part && part !== '.')
+    if (parts.some((part) => part === '..')) throw fail('BAD_PATH', '导入路径不能包含 ..')
+    return parts
+      .map((part) => {
+        let clean = part.replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '')
+        if (!clean) clean = '_'
+        if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i.test(clean)) clean = `_${clean}`
+        return clean
+      })
+      .join('/')
+  }
+
+  function importFiles(body) {
+    const list = Array.isArray(body && body.files) ? body.files : []
+    if (!list.length) throw fail('BAD_REQUEST', '没有要导入的文件')
+    const stamp = new Date().toISOString().replace('T', '_').replace(/[:.]/g, '-').slice(0, 19)
+    let dir = `imports/${stamp}`
+    let n = 1
+    while (fs.existsSync(path.join(root, dir))) dir = `imports/${stamp}-${n++}`
+    const imported = []
+    const skipped = []
+    let total = 0
+    for (const item of list) {
+      const rawName = item && typeof item.path === 'string' ? item.path : ''
+      const ext = path.posix.extname(rawName).toLowerCase()
+      const targetExt = IMPORTABLE[ext]
+      if (!rawName || !targetExt) {
+        skipped.push(rawName || '(unnamed)')
+        continue
+      }
+      const content = typeof item.content === 'string' ? item.content : ''
+      if (Buffer.byteLength(content, 'utf8') > 2 * 1024 * 1024) {
+        skipped.push(rawName)
+        continue
+      }
+      total += content.length
+      if (total > 30 * 1024 * 1024) throw fail('TOO_LARGE', '一次导入超过 30 MB')
+      let rel
+      try {
+        rel = safeImportName(rawName.slice(0, -ext.length) + targetExt)
+      } catch {
+        skipped.push(rawName)
+        continue
+      }
+      const targetRel = `${dir}/${rel}`
+      const abs = insideRoot(root, targetRel)
+      fs.mkdirSync(path.dirname(abs), { recursive: true })
+      fs.writeFileSync(abs, content, 'utf8')
+      imported.push(targetRel)
+    }
+    if (!imported.length) throw fail('BAD_REQUEST', '没有可导入的 Markdown 文件（只接受 .md / .markdown / .txt）')
+    return { dir, imported: imported.length, files: imported, skipped: skipped.slice(0, 50) }
+  }
+
   // ---- HTTP surface ----
 
   async function handle(req, res) {
@@ -646,6 +705,7 @@ export function apply(ctx, config) {
       if (route === '/rename') return send(res, 200, renameEntry(body.from || '', body.to || ''))
       if (route === '/delete') return send(res, 200, removeEntry(body.path || '', body.permanent === true))
       if (route === '/import') return send(res, 200, importDocs())
+      if (route === '/import-files') return send(res, 200, importFiles(body))
       if (route === '/settings') {
         const raw = typeof body.root === 'string' ? body.root.trim() : ''
         if (!raw) throw fail('BAD_REQUEST', '根目录不能为空')

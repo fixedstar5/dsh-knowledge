@@ -704,3 +704,16 @@ profile 的 `cordis.patch.yml` 末尾出现 `id: dsh-knowledge` 的 `root` 覆�
 | 其他 | 标题 15px、描述 13px、圆角 12px、actions 对齐与间距 |
 
 验证：1792×963 窗口下重开弹窗，当前路径与输入框均完整显示 `C:\Users\Lenovo\.dsh\knowledge`，无截断。
+
+### 第八轮（导入自有 Markdown + 记录阅读位置，0.3.0）
+
+| 功能 | 实现 | 验证 |
+| --- | --- | --- |
+| 导入弹窗 | 工具栏「导入…」→ `ImportDialog`：选择 Markdown 文件… / 选择文件夹… / 导入 DSH 内置文档 | 弹窗三个选项显示正常 |
+| 文件导入 | 隐藏 `<input type="file" multiple accept=".md,.markdown,.txt">`，`file.text()` 读出内容后 `POST /import-files`；宿主写入 `imports/<YYYY-MM-DD_HH-mm-ss>/`，冲突追加 `-1`、`-2` | 导入 `D:\dev\import-test.md` → 提示「已导入 1 篇到 imports/2026-12-14_14-44-55」，树展开并打开该页，任务列表 / 正文正常 |
+| 文件夹导入 | 第二个隐藏 input 带 `webkitdirectory`，用 `webkitRelativePath` 保留子目录 | 与文件导入共用同一接口（走的是同一段 `doImportFiles`） |
+| 导入规则 | 仅 .md/.markdown/.txt（.txt 目标名改 .md）；单文件 ≤ 2 MB，一次 ≤ 30 MB；路径清理非法字符 / 保留名 / `..`；返回 `{dir, imported, files, skipped}` | — |
+| 导入后 | 刷新树并展开 `imports` 与目标目录，自动打开导入的第一篇 | 截图确认 |
+| 阅读位置 | `localStorage['dsh-knowledge:pos:' + root] = { 页面路径: scrollTop }`；`.dsk-content` 的 `onScroll` 300ms 防抖写入；`doc / mode / selected` 变化后恢复，恢复后 150ms 内忽略滚动事件避免把 0 写回去；仅 view 模式记录 | 111,648 字符长文滚到「3.2.3 隔离与拦截」→ 切 README 再切回，同一位置；切到插件面板再切回知识库，同一位置 |
+
+清理：测试用的 `imports/` 目录和 `D:\dev\import-test.md` 已删除；`_meta/.trash` 与用户自己的 `01-学习` 未动。

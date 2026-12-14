@@ -427,6 +427,11 @@ window.__ModuleLoader__.load({
 .dsk-modal .dsk-input { display: block; box-sizing: border-box; width: 100%; margin-top: 10px; padding: 8px 10px; font-size: 13px; }
 .dsk-modal .dsk-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .7; }
 .dsk-modal-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; }
+.dsk-import-options { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.dsk-import-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; box-sizing: border-box; text-align: left; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+.dsk-import-option:hover { border-color: var(--dsw-alias-brand-primary); }
+.dsk-import-option-title { font-size: 13px; font-weight: 600; }
+.dsk-import-option-desc { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .dsk-ctx-mask { position: fixed; inset: 0; z-index: 60; }
 .dsk-ctx { position: fixed; min-width: 176px; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.32); }
 .dsk-ctx-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; padding: 7px 10px; border-radius: 5px; cursor: pointer; }
@@ -597,6 +602,46 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function ImportOption({ title, desc, onClick }) {
+      return h(
+        'button',
+        { type: 'button', className: 'dsk-import-option', onClick },
+        h('span', { className: 'dsk-import-option-title' }, title),
+        h('span', { className: 'dsk-import-option-desc' }, desc),
+      )
+    }
+
+    function ImportDialog({ onClose, onBundled, onFiles, onFolder }) {
+      return h(
+        'div',
+        { className: 'dsk-modal-mask', onClick: onClose },
+        h(
+          'div',
+          { className: 'dsk-modal dsk-modal-wide', onClick: (event) => event.stopPropagation() },
+          h('h3', null, '导入 Markdown'),
+          h(
+            'div',
+            { className: 'dsk-modal-desc' },
+            '把 Markdown 放进知识库。你自己选的文件会存到 ',
+            h('code', null, 'imports/<时间戳>/'),
+            '，选文件夹会保留子目录结构。',
+          ),
+          h(
+            'div',
+            { className: 'dsk-import-options' },
+            h(ImportOption, { title: '选择 Markdown 文件…', desc: '.md / .markdown / .txt，可多选（.txt 会改名成 .md）', onClick: onFiles }),
+            h(ImportOption, { title: '选择文件夹…', desc: '导入整个文件夹里的 Markdown，保留子目录', onClick: onFolder }),
+            h(ImportOption, { title: '导入 DSH 内置文档', desc: '官方中文文档 → reference/，增量同步，不覆盖手改', onClick: onBundled }),
+          ),
+          h(
+            'div',
+            { className: 'dsk-modal-actions' },
+            h('button', { type: 'button', className: 'dsk-btn', onClick: onClose }, '取消'),
+          ),
+        ),
+      )
+    }
+
     function KnowledgePanel() {
       const [status, setStatus] = useState(null)
       const [entries, setEntries] = useState([])
@@ -615,9 +660,16 @@ window.__ModuleLoader__.load({
       const [modal, setModal] = useState(null)
       const [menu, setMenu] = useState(null)
       const [backlinks, setBacklinks] = useState(null)
+      const [importOpen, setImportOpen] = useState(false)
 
       const selectedRef = useRef(null)
       selectedRef.current = selected
+      const fileInputRef = useRef(null)
+      const dirInputRef = useRef(null)
+      const contentRef = useRef(null)
+      const scrollPositions = useRef({})
+      const restoringScroll = useRef(false)
+      const scrollPersistTimer = useRef(null)
 
       const refresh = useCallback(async (pathValue) => {
         try {
@@ -644,6 +696,45 @@ window.__ModuleLoader__.load({
           alive = false
         }
       }, [refresh])
+
+      // ---- reading position: scroll offset per page, per knowledge root ----
+
+      useEffect(() => {
+        if (!status) return
+        try {
+          const raw = window.localStorage.getItem(`dsh-knowledge:pos:${status.root}`)
+          const parsed = raw ? JSON.parse(raw) : {}
+          scrollPositions.current = parsed && typeof parsed === 'object' ? parsed : {}
+        } catch {
+          scrollPositions.current = {}
+        }
+      }, [status])
+
+      const onContentScroll = useCallback(() => {
+        if (!selected || mode !== 'view' || restoringScroll.current) return
+        const el = contentRef.current
+        if (!el) return
+        scrollPositions.current[selected] = el.scrollTop
+        if (scrollPersistTimer.current) clearTimeout(scrollPersistTimer.current)
+        scrollPersistTimer.current = setTimeout(() => {
+          try {
+            window.localStorage.setItem(`dsh-knowledge:pos:${status ? status.root : ''}`, JSON.stringify(scrollPositions.current))
+          } catch {
+            /* storage may be unavailable */
+          }
+        }, 300)
+      }, [selected, mode, status])
+
+      useEffect(() => {
+        const el = contentRef.current
+        if (!el) return undefined
+        restoringScroll.current = true
+        el.scrollTop = mode === 'view' ? scrollPositions.current[selected] || 0 : 0
+        const timer = setTimeout(() => {
+          restoringScroll.current = false
+        }, 150)
+        return () => clearTimeout(timer)
+      }, [doc, mode, selected])
 
       const loadFile = useCallback(async (pathValue) => {
         setBusy(true)
@@ -902,6 +993,46 @@ window.__ModuleLoader__.load({
         }
       }, [refresh])
 
+      const doImportFiles = useCallback(async (fileList) => {
+        const pickedFiles = Array.from(fileList || [])
+        if (!pickedFiles.length) return
+        setImportOpen(false)
+        setBusy(true)
+        setError(null)
+        try {
+          const files = []
+          let skipped = 0
+          for (const file of pickedFiles) {
+            if (!/\.(md|markdown|txt)$/i.test(file.name) || file.size > 2 * 1024 * 1024) {
+              skipped += 1
+              continue
+            }
+            files.push({ path: file.webkitRelativePath || file.name, content: await file.text() })
+          }
+          if (!files.length) {
+            setError('没有可导入的 Markdown 文件（只接受 .md / .markdown / .txt，单个不超过 2 MB）')
+            return
+          }
+          const result = await postJson('/import-files', { files })
+          await refresh('')
+          setExpanded((prev) => {
+            const next = new Set(prev)
+            next.add('imports')
+            next.add(result.dir)
+            return next
+          })
+          setNotice(
+            `已导入 ${result.imported} 篇到 ${result.dir}${skipped ? `，另有 ${skipped} 个被跳过` : ''}`,
+          )
+          setTimeout(() => setNotice(null), 5000)
+          if (result.files && result.files.length) await loadFile(result.files[0])
+        } catch (err) {
+          setError(`导入失败：${err.message}`)
+        } finally {
+          setBusy(false)
+        }
+      }, [refresh, loadFile])
+
       const submitModal = useCallback(async () => {
         if (!modal) return
         if (modal.kind === 'import') {
@@ -1117,14 +1248,8 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsk-btn',
             disabled: busy,
-            onClick: () =>
-              setModal({
-                kind: 'import',
-                title: '导入内置文档',
-                description: '把 DSH 自带的官方中文文档复制到 reference/。已手改过的页面会被跳过，不会覆盖。首次约 100 篇。',
-                confirm: '开始导入',
-              }),
-          }, '导入内置文档'),
+            onClick: () => setImportOpen(true),
+          }, '导入…'),
           h('button', {
             type: 'button',
             className: 'dsk-btn',
@@ -1236,7 +1361,7 @@ window.__ModuleLoader__.load({
             ),
             h(
               'div',
-              { className: 'dsk-content' },
+              { className: 'dsk-content', ref: contentRef, onScroll: onContentScroll },
               mode === 'edit' && selected
                 ? h('textarea', {
                     className: 'dsk-editor',
@@ -1285,7 +1410,7 @@ window.__ModuleLoader__.load({
                             h('div', { style: { marginTop: 8 } }, `${status.docs} 篇页面 · ${status.dirs} 个目录${status.tools ? ` · ${status.tools} 个 agent 工具` : ''}`),
                             h('div', { style: { marginTop: 16 } }, '左侧选择一篇页面开始阅读；点「编辑」修改，「Ctrl+S」保存。'),
                             h('div', { style: { marginTop: 8 } }, '在文件或文件夹上点右键，可以重命名、删除、新建。'),
-                            h('div', { style: { marginTop: 8 } }, '想查 DSH 自己的文档，点「导入内置文档」。'),
+                            h('div', { style: { marginTop: 8 } }, '想导入自己的 Markdown，或 DSH 内置文档，点「导入…」。'),
                           )
                         : '正在连接知识库…',
                     ),
@@ -1333,6 +1458,53 @@ window.__ModuleLoader__.load({
               onClose: () => setMenu(null),
             })
           : null,
+        importOpen
+          ? h(ImportDialog, {
+              onClose: () => setImportOpen(false),
+              onFiles: () => {
+                setImportOpen(false)
+                if (fileInputRef.current) fileInputRef.current.click()
+              },
+              onFolder: () => {
+                setImportOpen(false)
+                if (dirInputRef.current) dirInputRef.current.click()
+              },
+              onBundled: () => {
+                setImportOpen(false)
+                setModal({
+                  kind: 'import',
+                  title: '导入 DSH 内置文档',
+                  description: '把 DSH 自带的官方中文文档复制到 reference/。已手改过的页面会被跳过，不会覆盖。首次约 100 篇。',
+                  confirm: '开始导入',
+                })
+              },
+            })
+          : null,
+        h('input', {
+          type: 'file',
+          accept: '.md,.markdown,.txt',
+          multiple: true,
+          style: { display: 'none' },
+          ref: fileInputRef,
+          onChange: (event) => {
+            const files = event.target.files
+            doImportFiles(files)
+            event.target.value = ''
+          },
+        }),
+        h('input', {
+          type: 'file',
+          multiple: true,
+          webkitdirectory: '',
+          directory: '',
+          style: { display: 'none' },
+          ref: dirInputRef,
+          onChange: (event) => {
+            const files = event.target.files
+            doImportFiles(files)
+            event.target.value = ''
+          },
+        }),
       )
     }
 
