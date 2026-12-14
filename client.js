@@ -852,8 +852,10 @@ var temml=function(){"use strict";class e{constructor(t,r){let n,s=" "+t;const o
           setDirty(false)
           setMode('view')
           setHits(null)
+          return true
         } catch (err) {
           setError(err.message)
+          return false
         } finally {
           setBusy(false)
         }
@@ -934,7 +936,17 @@ var temml=function(){"use strict";class e{constructor(t,r){let n,s=" "+t;const o
           if (!raw) return
           const saved = JSON.parse(raw)
           if (Array.isArray(saved.expanded)) setExpanded(new Set(saved.expanded))
-          if (typeof saved.selected === 'string' && saved.selected) loadFile(saved.selected)
+          if (typeof saved.selected === 'string' && saved.selected) {
+            loadFile(saved.selected).then((ok) => {
+              if (!ok) {
+                setSelected(null)
+                setPicked(null)
+                setError(null)
+                setNotice('上次打开的页面已不存在，已清除记录')
+                setTimeout(() => setNotice(null), 3000)
+              }
+            })
+          }
         } catch {
           /* ignore malformed state */
         }
