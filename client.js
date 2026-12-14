@@ -417,10 +417,16 @@ window.__ModuleLoader__.load({
 .dsk-error { margin: 10px 16px; padding: 8px 12px; border-radius: 6px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); font-size: 12px; white-space: pre-wrap; }
 .dsk-status { flex: none; display: flex; gap: 12px; padding: 6px 14px; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .dsk-modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,.42); display: flex; align-items: center; justify-content: center; z-index: 40; }
-.dsk-modal { width: 420px; max-width: 90vw; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
-.dsk-modal h3 { margin: 0 0 10px; font-size: 14px; }
-.dsk-modal-desc { color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 1.65; margin-bottom: 10px; }
-.dsk-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.dsk-modal { box-sizing: border-box; width: 440px; max-width: min(92vw, 640px); background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; padding: 18px 20px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+.dsk-modal-wide { width: 600px; }
+.dsk-modal h3 { margin: 0 0 12px; font-size: 15px; }
+.dsk-modal-desc { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.7; margin-bottom: 4px; }
+.dsk-modal-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsk-modal-current { margin-top: 12px; }
+.dsk-modal-current code { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 6px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; user-select: text; }
+.dsk-modal .dsk-input { display: block; box-sizing: border-box; width: 100%; margin-top: 10px; padding: 8px 10px; font-size: 13px; }
+.dsk-modal .dsk-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .7; }
+.dsk-modal-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 18px; }
 .dsk-ctx-mask { position: fixed; inset: 0; z-index: 60; }
 .dsk-ctx { position: fixed; min-width: 176px; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.32); }
 .dsk-ctx-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; padding: 7px 10px; border-radius: 5px; cursor: pointer; }
@@ -508,7 +514,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Modal({ title, value, placeholder, confirmText, description, showInput = true, extraText, onExtra, onChange, onCancel, onConfirm }) {
+    function Modal({ title, value, placeholder, confirmText, description, showInput = true, extraText, onExtra, wide = false, onChange, onCancel, onConfirm }) {
       const inputRef = useRef(null)
       useEffect(() => {
         if (showInput && inputRef.current) inputRef.current.focus()
@@ -518,7 +524,7 @@ window.__ModuleLoader__.load({
         { className: 'dsk-modal-mask', onClick: onCancel },
         h(
           'div',
-          { className: 'dsk-modal', onClick: (event) => event.stopPropagation() },
+          { className: `dsk-modal${wide ? ' dsk-modal-wide' : ''}`, onClick: (event) => event.stopPropagation() },
           h('h3', null, title),
           description ? h('div', { className: 'dsk-modal-desc' }, description) : null,
           showInput
@@ -1134,11 +1140,24 @@ window.__ModuleLoader__.load({
             onClick: () =>
               setModal({
                 kind: 'settings',
-                title: '知识库设置',
+                title: '知识库根目录',
                 value: status ? status.root : '',
                 placeholder: '例如 D:\\knowledge 或 ~/notes',
-                description: '知识库根目录（绝对路径，可用 ~ 开头）。改完立即切换；旧目录里的文件不会被移动。',
-                confirm: '切换',
+                wide: true,
+                extraText: '填入默认位置',
+                description: h(
+                  React.Fragment,
+                  null,
+                  h('div', null, '改成你想要的文件夹。可以写绝对路径，或以 ~ 开头（~ 表示用户主目录）。'),
+                  h(
+                    'div',
+                    { className: 'dsk-modal-current' },
+                    h('div', { className: 'dsk-modal-label' }, '当前根目录'),
+                    h('code', null, status ? status.root : ''),
+                  ),
+                  h('div', { style: { marginTop: 10 } }, '确认后立即切换；旧目录里的文件不会被移动，切回去还在。'),
+                ),
+                confirm: '切换根目录',
               }),
           }, '设置'),
           mode === 'edit'
@@ -1287,6 +1306,7 @@ window.__ModuleLoader__.load({
               placeholder: modal.placeholder,
               confirmText: modal.confirm,
               description: modal.description,
+              wide: modal.wide === true,
               showInput: ['new', 'rename', 'mkdir', 'move', 'settings'].includes(modal.kind),
               extraText: modal.extraText,
               onExtra: () => {
@@ -1295,6 +1315,9 @@ window.__ModuleLoader__.load({
                   setDirty(false)
                   setMode('view')
                   loadFile(modal.next)
+                }
+                if (modal.kind === 'settings') {
+                  setModal(Object.assign({}, modal, { value: '~/.dsh/knowledge' }))
                 }
               },
               onChange: (value) => setModal(Object.assign({}, modal, { value })),

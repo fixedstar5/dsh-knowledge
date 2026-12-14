@@ -689,3 +689,18 @@ bundle 自带的 `cordis.patch.yml`，profile 里没有覆盖项，也没有界�
 验证：设置 `D:\dev\kb-test` → 面板提示「已切换根目录: D:\dev\kb-test」，树里出现新建的 INDEX/README，
 profile 的 `cordis.patch.yml` 末尾出现 `id: dsh-knowledge` 的 `root` 覆盖项；再切回
 `C:\Users\Lenovo\.dsh\knowledge`，回到 100 篇页面与之前打开的 README。测试目录已删除。
+
+### 第七轮（设置弹窗样式）
+
+反馈：配置框样式不行。原因：`.dsk-input` 是为工具栏的 flex 行写的（`flex:1`），放进不设宽度的
+块级弹窗里退化成浏览器默认的窄 input，长路径被截成 `…\Lenovo\.dsh\knowledge`；弹窗固定 420px 也偏窄。
+
+| 改动 | 说明 |
+| --- | --- |
+| 弹窗基础尺寸 | 440px，`max-width: min(92vw, 640px)`；新增 `wide` 变体 600px 供设置用 |
+| 输入框 | `.dsk-modal .dsk-input { display:block; width:100%; box-sizing:border-box }`，所有弹窗（新建/重命名/移动/设置）统一受益 |
+| 当前根目录块 | 设置弹窗里单独一块只读代码区显示完整当前路径（等宽、可折行、可选中复制） |
+| 按钮 | 取消 / 填入默认位置（把输入填成 `~/.dsh/knowledge`，需再点确认） / 切换根目录 |
+| 其他 | 标题 15px、描述 13px、圆角 12px、actions 对齐与间距 |
+
+验证：1792×963 窗口下重开弹窗，当前路径与输入框均完整显示 `C:\Users\Lenovo\.dsh\knowledge`，无截断。
