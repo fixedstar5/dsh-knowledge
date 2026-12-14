@@ -337,6 +337,75 @@ export function apply(ctx, config) {
     return { hits, scanned, truncated: hits.length >= max }
   }
 
+  function normaliseRef(fromDir, raw) {
+    if (!raw) return null
+    let value = raw.replace(/\\/g, '/').trim()
+    if (/^[a-z]+:/i.test(value)) return null
+    value = value.split('#')[0]
+    if (!value) return null
+    const joined = value.startsWith('/') ? value.slice(1) : (fromDir ? `${fromDir}/${value}` : value)
+    const parts = []
+    for (const part of joined.split('/')) {
+      if (!part || part === '.') continue
+      if (part === '..') parts.pop()
+      else parts.push(part)
+    }
+    let result = parts.join('/')
+    if (result && !DOC_EXT.has(path.extname(result).toLowerCase())) result += '.md'
+    return result || null
+  }
+
+  function backlinks(targetRel) {
+    const target = String(targetRel || '').replace(/\\/g, '/')
+    if (!target) throw fail('BAD_PATH', 'path is required')
+    const targetBase = path.posix.basename(target).replace(DOC_EXT_RE, '').toLowerCase()
+    const refs = []
+    let scanned = 0
+    walkDocs('', (rel) => {
+      if (rel === target || refs.length >= 100) return
+      scanned += 1
+      let text
+      try {
+        const abs = insideRoot(root, rel)
+        const stat = fs.statSync(abs)
+        if (stat.size > 512 * 1024) return
+        text = fs.readFileSync(abs, 'utf8')
+      } catch {
+        return
+      }
+      const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''
+      const lines = text.split(/\r?\n/)
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]
+        let hit = false
+        const links = line.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)
+        for (const match of links) {
+          if (normaliseRef(dir, match[2]) === target) {
+            hit = true
+            break
+          }
+        }
+        if (!hit) {
+          const wikis = line.matchAll(/\[\[([^\]]+)\]\]/g)
+          for (const match of wikis) {
+            const name = match[1].split('|')[0].trim().replace(DOC_EXT_RE, '').toLowerCase()
+            if (name === targetBase) {
+              hit = true
+              break
+            }
+          }
+        }
+        if (hit) {
+          refs.push({ path: rel, line: index + 1, text: line.trim().slice(0, 200) })
+          break
+        }
+      }
+    })
+    return { path: target, refs, scanned }
+  }
+
+  const DOC_EXT_RE = /\.(md|markdown)$/i
+
   function status() {
     let docs = 0
     let dirs = 0
@@ -363,7 +432,7 @@ export function apply(ctx, config) {
     } catch {
       /* counts are diagnostic only */
     }
-    return { root, docs, dirs, initError, version: '0.1.0', tools: toolCount }
+    return { root, docs, dirs, initError, version: '0.2.0', tools: toolCount }
   }
 
   // ---- import: DSH bundled docs into reference/ ----
@@ -557,6 +626,7 @@ export function apply(ctx, config) {
     if (method === 'GET' && route === '/tree') return send(res, 200, { path: url.searchParams.get('path') || '', entries: treeOf(url.searchParams.get('path') || '', 0) })
     if (method === 'GET' && route === '/file') return send(res, 200, readDoc(url.searchParams.get('path') || ''))
     if (method === 'GET' && route === '/search') return send(res, 200, search(url.searchParams.get('q'), url.searchParams.get('limit')))
+    if (method === 'GET' && route === '/backlinks') return send(res, 200, backlinks(url.searchParams.get('path') || ''))
 
     if (method === 'POST') {
       const body = await readJson(req)

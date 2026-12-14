@@ -282,10 +282,30 @@ window.__ModuleLoader__.load({
       const renderNodes = (nodes) =>
         nodes.map((node, index) => {
           const Tag = node.ordered ? 'ol' : 'ul'
+          const task = node.text.match(/^\[([ xX])\]\s+(.*)$/)
           return h(
             Tag,
             { key: `l${index}`, className: 'dsk-list' },
-            h('li', { key: 'li' }, inline(node.text, actions), node.children.length ? renderNodes(node.children) : null),
+            h(
+              'li',
+              { key: 'li', className: task ? 'dsk-task' : undefined },
+              task
+                ? h(
+                    React.Fragment,
+                    null,
+                    h('input', {
+                      type: 'checkbox',
+                      className: 'dsk-checkbox',
+                      checked: task[1] !== ' ',
+                      readOnly: true,
+                      tabIndex: -1,
+                    }),
+                    ' ',
+                    inline(task[2], actions),
+                  )
+                : inline(node.text, actions),
+              node.children.length ? renderNodes(node.children) : null,
+            ),
           )
         })
       return renderNodes(roots)
@@ -406,6 +426,13 @@ window.__ModuleLoader__.load({
 .dsk-ctx-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; padding: 7px 10px; border-radius: 5px; cursor: pointer; }
 .dsk-ctx-item:hover { background: var(--dsw-alias-bg-layer-1); }
 .dsk-ctx-sep { height: 1px; margin: 4px 6px; background: var(--dsw-alias-border-l1); }
+.dsk-task { list-style: none; margin-left: -18px; }
+.dsk-checkbox { margin: 0 5px 0 0; vertical-align: middle; pointer-events: none; }
+.dsk-backlinks { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.dsk-backlinks-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
+.dsk-backlink { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--dsw-alias-label-primary); padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 12.5px; }
+.dsk-backlink:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsk-backlink-path { color: var(--dsw-alias-label-secondary); font-size: 11px; display: block; }
 .dsk-icon { display: block; }
 `
 
@@ -481,7 +508,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Modal({ title, value, placeholder, confirmText, description, showInput = true, onChange, onCancel, onConfirm }) {
+    function Modal({ title, value, placeholder, confirmText, description, showInput = true, extraText, onExtra, onChange, onCancel, onConfirm }) {
       const inputRef = useRef(null)
       useEffect(() => {
         if (showInput && inputRef.current) inputRef.current.focus()
@@ -511,6 +538,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'dsk-modal-actions' },
             h('button', { type: 'button', className: 'dsk-btn', onClick: onCancel }, '取消'),
+            extraText ? h('button', { type: 'button', className: 'dsk-btn', onClick: onExtra }, extraText) : null,
             h('button', { type: 'button', className: 'dsk-btn dsk-btn-primary', onClick: onConfirm }, confirmText || '确定'),
           ),
         ),
@@ -580,6 +608,7 @@ window.__ModuleLoader__.load({
       const [hits, setHits] = useState(null)
       const [modal, setModal] = useState(null)
       const [menu, setMenu] = useState(null)
+      const [backlinks, setBacklinks] = useState(null)
 
       const selectedRef = useRef(null)
       selectedRef.current = selected
@@ -610,7 +639,7 @@ window.__ModuleLoader__.load({
         }
       }, [refresh])
 
-      const openFile = useCallback(async (pathValue) => {
+      const loadFile = useCallback(async (pathValue) => {
         setBusy(true)
         setError(null)
         try {
@@ -628,6 +657,24 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }, [])
+
+      const openFile = useCallback(
+        (pathValue) => {
+          if (dirty && pathValue !== selected) {
+            setModal({
+              kind: 'unsaved',
+              title: '有未保存的修改',
+              description: `「${selected}」还有没保存的改动。要先保存再打开 ${pathValue} 吗？`,
+              confirm: '保存并打开',
+              extraText: '放弃修改',
+              next: pathValue,
+            })
+            return undefined
+          }
+          return loadFile(pathValue)
+        },
+        [dirty, selected, loadFile],
+      )
 
       const save = useCallback(async () => {
         if (!selected) return
@@ -653,6 +700,22 @@ window.__ModuleLoader__.load({
         }
       }, [selected, draft, doc])
 
+      const manualRefresh = useCallback(async () => {
+        setBusy(true)
+        try {
+          const info = await getJson('/status')
+          setStatus(info)
+          await refresh('')
+          if (selected && !dirty) await loadFile(selected)
+          setNotice(dirty ? '目录已刷新；有未保存修改，当前页面未重新载入' : '已刷新')
+          setTimeout(() => setNotice(null), 2200)
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy(false)
+        }
+      }, [refresh, loadFile, selected, dirty])
+
       const toggleExpand = useCallback((pathValue) => {
         setExpanded((prev) => {
           const next = new Set(prev)
@@ -661,6 +724,48 @@ window.__ModuleLoader__.load({
           return next
         })
       }, [])
+
+      // remember what the user was looking at, per knowledge root
+      useEffect(() => {
+        if (!status) return
+        try {
+          const raw = window.localStorage.getItem(`dsh-knowledge:ui:${status.root}`)
+          if (!raw) return
+          const saved = JSON.parse(raw)
+          if (Array.isArray(saved.expanded)) setExpanded(new Set(saved.expanded))
+          if (typeof saved.selected === 'string' && saved.selected) loadFile(saved.selected)
+        } catch {
+          /* ignore malformed state */
+        }
+      }, [status, loadFile])
+
+      useEffect(() => {
+        if (!status) return
+        try {
+          window.localStorage.setItem(
+            `dsh-knowledge:ui:${status.root}`,
+            JSON.stringify({ selected, expanded: Array.from(expanded) }),
+          )
+        } catch {
+          /* storage may be unavailable */
+        }
+      }, [status, selected, expanded])
+
+      useEffect(() => {
+        if (!selected) {
+          setBacklinks(null)
+          return undefined
+        }
+        let alive = true
+        getJson(`/backlinks?path=${encodeURIComponent(selected)}`)
+          .then((result) => {
+            if (alive) setBacklinks(result.refs || [])
+          })
+          .catch(() => {})
+        return () => {
+          alive = false
+        }
+      }, [selected, doc ? doc.mtime : 0])
 
       const pickNode = useCallback((node) => {
         setPicked({ path: node.path, type: node.type })
@@ -703,12 +808,21 @@ window.__ModuleLoader__.load({
           }
           if (ctrl && event.key.toLowerCase() === 'e') {
             event.preventDefault()
-            setMode((prev) => (prev === 'edit' ? 'view' : 'edit'))
+            if (mode === 'edit') {
+              if (dirty) {
+                setNotice('有未保存修改：请先保存，或点「取消」放弃')
+                setTimeout(() => setNotice(null), 2500)
+                return
+              }
+              setMode('view')
+            } else if (selected) {
+              setMode('edit')
+            }
           }
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [mode, save])
+      }, [mode, save, dirty, selected])
 
       const resolveLink = useCallback(
         (href) => {
@@ -729,12 +843,15 @@ window.__ModuleLoader__.load({
           }
           let target = stack.join('/')
           if (!DOC_RE.test(target)) target = `${target}.md`
-          openFile(target).then(() => {
-            if (anchor) {
-              const element = document.getElementById(anchor)
-              if (element && element.scrollIntoView) element.scrollIntoView({ block: 'start' })
-            }
-          })
+          const pending = openFile(target)
+          if (pending && typeof pending.then === 'function') {
+            pending.then(() => {
+              if (anchor) {
+                const element = document.getElementById(anchor)
+                if (element && element.scrollIntoView) element.scrollIntoView({ block: 'start' })
+              }
+            })
+          }
         },
         [openFile, selected],
       )
@@ -786,6 +903,12 @@ window.__ModuleLoader__.load({
           await runImport()
           return
         }
+        if (modal.kind === 'unsaved') {
+          setModal(null)
+          await save()
+          await loadFile(modal.next)
+          return
+        }
         const node = modal.target || picked || (selected ? { path: selected, type: 'file' } : null)
         if (modal.kind === 'delete') {
           if (!node) return
@@ -812,7 +935,7 @@ window.__ModuleLoader__.load({
           return
         }
         const value = (modal.value || '').trim()
-        if (!value) return
+        if (!value && modal.kind !== 'move') return
         if (modal.kind === 'rename' && (value.includes('/') || value.includes('\\'))) {
           setError('重命名只改名称，不要包含目录；父目录保持不变。')
           return
@@ -824,12 +947,35 @@ window.__ModuleLoader__.load({
             const target = DOC_RE.test(value) ? value : `${value}.md`
             await postJson('/file', { path: target, content: `# ${value.replace(DOC_RE, '').split('/').pop()}\n\n` })
             await refresh('')
-            await openFile(target)
+            await loadFile(target)
           } else if (modal.kind === 'mkdir') {
             await postJson('/mkdir', { path: value })
             await refresh('')
             setExpanded((prev) => new Set(prev).add(value))
             setPicked({ path: value, type: 'dir' })
+          } else if (modal.kind === 'move' && node) {
+            const destDir = value.replace(/^\/+|\/+$/g, '')
+            const dest = destDir ? `${destDir}/${baseOf(node.path)}` : baseOf(node.path)
+            if (dest === node.path) {
+              setModal(null)
+              return
+            }
+            if (node.type === 'dir' && dest.startsWith(`${node.path}/`)) {
+              setError('不能把文件夹移动到它自己里面。')
+              return
+            }
+            await postJson('/rename', { from: node.path, to: dest })
+            if (node.type === 'dir') {
+              const movedDoc = selected && selected.startsWith(`${node.path}/`) ? `${dest}${selected.slice(node.path.length)}` : null
+              setPicked({ path: dest, type: 'dir' })
+              await refresh('')
+              if (movedDoc) await loadFile(movedDoc)
+              else setExpanded((prev) => new Set(prev).add(dest))
+            } else {
+              await refresh('')
+              if (selected === node.path) await loadFile(dest)
+              else setPicked({ path: dest, type: 'file' })
+            }
           } else if (modal.kind === 'rename' && node) {
             const parent = parentOf(node.path)
             let dest = parent ? `${parent}/${value}` : value
@@ -838,13 +984,13 @@ window.__ModuleLoader__.load({
               const movedDoc = selected && selected.startsWith(`${node.path}/`) ? `${dest}${selected.slice(node.path.length)}` : null
               setPicked({ path: dest, type: 'dir' })
               await refresh('')
-              if (movedDoc) await openFile(movedDoc)
+              if (movedDoc) await loadFile(movedDoc)
               else setExpanded((prev) => new Set(prev).add(dest))
             } else {
               if (!DOC_RE.test(dest)) dest = `${dest}.md`
               await postJson('/rename', { from: node.path, to: dest })
               await refresh('')
-              if (selected === node.path) await openFile(dest)
+              if (selected === node.path) await loadFile(dest)
               else setPicked({ path: dest, type: 'file' })
             }
           }
@@ -854,7 +1000,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
-      }, [modal, picked, selected, refresh, openFile, runImport])
+      }, [modal, picked, selected, refresh, openFile, loadFile, save, runImport])
 
       const menuItems = (node) => {
         if (node.type === 'dir') {
@@ -863,12 +1009,14 @@ window.__ModuleLoader__.load({
             { label: '新建文件夹', onClick: () => setModal({ kind: 'mkdir', title: `在 ${node.name} 下新建文件夹`, value: `${node.path}/`, placeholder: '文件夹相对路径', confirm: '创建' }) },
             '-',
             { label: '重命名文件夹', onClick: () => setModal({ kind: 'rename', target: node, title: '重命名文件夹', value: baseOf(node.path), description: `只改文件夹名称，位置不变${parentOf(node.path) ? `（仍在 ${parentOf(node.path)} 下）` : '（仍在根目录）'}。`, confirm: '重命名' }) },
+            { label: '移动到…', onClick: () => setModal({ kind: 'move', target: node, title: '移动文件夹', value: parentOf(node.path), placeholder: '目标目录（相对知识库根），留空表示根目录', description: '整个文件夹连同内容一起移动；名称不变。', confirm: '移动' }) },
             { label: '删除文件夹', onClick: () => setModal({ kind: 'delete', target: node, title: '删除文件夹', description: `将把目录 ${node.path} 及其全部内容移到 _meta/.trash/，不会立即物理删除。`, confirm: '删除' }) },
           ]
         }
         return [
           { label: '打开', onClick: () => openFile(node.path) },
           { label: '重命名文件', onClick: () => setModal({ kind: 'rename', target: node, title: '重命名文件', value: baseOf(node.path), placeholder: '新文件名', description: '只改文件名，位置不变。', confirm: '重命名' }) },
+          { label: '移动到…', onClick: () => setModal({ kind: 'move', target: node, title: '移动文件', value: parentOf(node.path), placeholder: '目标目录（相对知识库根），留空表示根目录', description: `把 ${baseOf(node.path)} 移到另一个目录；文件名不变。`, confirm: '移动' }) },
           '-',
           { label: '删除页面', onClick: () => setModal({ kind: 'delete', target: node, title: '删除页面', description: `将把 ${node.path} 移到 _meta/.trash/，不会立即物理删除。`, confirm: '删除' }) },
         ]
@@ -911,6 +1059,17 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsk-btn',
             disabled: busy,
+            onClick: () => {
+              let base = ''
+              if (picked && picked.type === 'dir') base = `${picked.path}/`
+              else if (selected && selected.includes('/')) base = `${selected.slice(0, selected.lastIndexOf('/'))}/`
+              setModal({ kind: 'mkdir', title: '新建文件夹', value: base, placeholder: '文件夹路径，例如 01-入门', confirm: '创建' })
+            },
+          }, '新建文件夹'),
+          h('button', {
+            type: 'button',
+            className: 'dsk-btn',
+            disabled: busy,
             onClick: () =>
               setModal({
                 kind: 'import',
@@ -919,6 +1078,13 @@ window.__ModuleLoader__.load({
                 confirm: '开始导入',
               }),
           }, '导入内置文档'),
+          h('button', {
+            type: 'button',
+            className: 'dsk-btn',
+            disabled: busy,
+            title: '重新读取目录与当前页面',
+            onClick: manualRefresh,
+          }, '刷新'),
           mode === 'edit'
             ? h(
                 React.Fragment,
@@ -991,7 +1157,7 @@ window.__ModuleLoader__.load({
               { className: 'dsk-docbar' },
               h('span', null, selected || '未选择页面'),
               h('span', { className: 'dsk-spacer' }),
-              doc ? h('span', null, `${Math.max(1, Math.round((doc.size || 0) / 1024))} KB · ${new Date(doc.mtime).toLocaleString()}`) : null,
+              doc ? h('span', null, `${(doc.content || '').length.toLocaleString()} 字符 · ${Math.max(1, Math.round((doc.size || 0) / 1024))} KB · ${new Date(doc.mtime).toLocaleString()}`) : null,
             ),
             h(
               'div',
@@ -1007,7 +1173,31 @@ window.__ModuleLoader__.load({
                     },
                   })
                 : doc
-                  ? h(Markdown, { content: doc.content, actions })
+                  ? h(
+                      React.Fragment,
+                      null,
+                      h(Markdown, { content: doc.content, actions }),
+                      backlinks && backlinks.length
+                        ? h(
+                            'div',
+                            { className: 'dsk-backlinks' },
+                            h('div', { className: 'dsk-backlinks-title' }, `被 ${backlinks.length} 篇页面引用`),
+                            backlinks.map((ref, index) =>
+                              h(
+                                'button',
+                                {
+                                  key: `${ref.path}:${ref.line}:${index}`,
+                                  type: 'button',
+                                  className: 'dsk-backlink',
+                                  onClick: () => openFile(ref.path),
+                                },
+                                h('span', { className: 'dsk-backlink-path' }, `${ref.path}:${ref.line}`),
+                                ref.text,
+                              ),
+                            ),
+                          )
+                        : null,
+                    )
                   : h(
                       'div',
                       { className: 'dsk-empty' },
@@ -1041,7 +1231,16 @@ window.__ModuleLoader__.load({
               placeholder: modal.placeholder,
               confirmText: modal.confirm,
               description: modal.description,
-              showInput: modal.kind === 'new' || modal.kind === 'rename' || modal.kind === 'mkdir',
+              showInput: modal.kind === 'new' || modal.kind === 'rename' || modal.kind === 'mkdir' || modal.kind === 'move',
+              extraText: modal.extraText,
+              onExtra: () => {
+                if (modal.kind === 'unsaved') {
+                  setModal(null)
+                  setDirty(false)
+                  setMode('view')
+                  loadFile(modal.next)
+                }
+              },
               onChange: (value) => setModal(Object.assign({}, modal, { value })),
               onCancel: () => setModal(null),
               onConfirm: submitModal,

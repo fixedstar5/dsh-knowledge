@@ -13,9 +13,19 @@ editor, no sync service.
   quotes, links); relative links and `[[wiki links]]` navigate inside the panel.
 - **In-place editor** — click *Edit*, type, press `Ctrl+S`. Saving re-reads the file from disk, so
   what you see is what is stored.
+- **Unsaved-change guard** — switching pages with pending edits asks: save and open, discard, or
+  cancel. `Ctrl+E` refuses to hide dirty text.
 - **Context menus** — files and folders have separate menus. Rename changes only the name; the
   parent directory stays put. Deleting moves the entry to `_meta/.trash/`.
+- **Move / new folder / refresh** — *Move to…* in the context menu moves a file or folder to
+  another directory; the toolbar has *New folder* and *Refresh* (re-reads the tree and the
+  current page from disk).
 - **Full-text search** — results show `path:line` and open with one click.
+- **Backlinks** — every page ends with the list of pages that link to it (relative Markdown links
+  and `[[wiki links]]`).
+- **Remembers where you were** — the last opened page and expanded folders are restored per
+  knowledge root.
+- **Task lists** — `- [ ]` / `- [x]` render as checkboxes; the doc bar shows character count.
 - **One-click import** — copies the Chinese documentation bundled with DSH into `reference/`.
   Re-running is incremental: unchanged pages are skipped, hand-edited pages are never overwritten.
 - **Agent tools** — `knowledge_list`, `knowledge_read`, `knowledge_write`, `knowledge_search`

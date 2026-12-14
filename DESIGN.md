@@ -1,4 +1,4 @@
-﻿# dsh-knowledge 详细设计
+# dsh-knowledge 详细设计
 
 > 在 DSH 内部直接读写 Markdown 知识库的 bundle。文件存放在 Windows 文件系统，
 > 不依赖任何外部编辑器，可独立分发给社区。
@@ -658,3 +658,18 @@ KnowledgePanel
 | 扩展名 | 文件未写扩展名时自动补 `.md`；写了 `.md` / `.markdown` 则原样使用 |
 
 验证：右键 `reference/architecture.md` 的「重命名文件」，弹窗只显示 `architecture.md`，说明为「只改文件名，位置不变。」；文件夹同样只显示 `cookbook`，位置固定在 `reference` 下。
+
+### 第五轮（demo 丰富，0.2.0）
+
+| 功能 | 实现 | 验证 |
+| --- | --- | --- |
+| 未保存保护 | `openFile` 在 `dirty` 且目标不同时不再直接载入，弹三键对话框：保存并打开 / 放弃修改 / 取消；`Ctrl+E` 在有脏数据时拒绝切回视图 | 编辑后点 README → 弹窗出现；点「保存并打开」→ 改动落盘且切到 README |
+| 记住上次状态 | `localStorage['dsh-knowledge:ui:' + root]` 存 `{selected, expanded[]}`；挂载时恢复 | 切到插件面板再切回 → 仍在 `jobs`，目录仍展开 |
+| 刷新 | 工具栏「刷新」：重读 `/status`、`/tree`，并在非脏时 `loadFile(selected)` | 点击后提示「已刷新」，外部新增的页面出现在树里 |
+| 移动 | 右键「移动到…」：输入目标目录（留空为根），`POST /rename` 移动；禁止把目录移入自身 | 对话框标题「移动文件」、预填当前父目录、说明「文件名不变」 |
+| 新建文件夹 | 工具栏按钮 + 右键菜单，`POST /mkdir` | 由右键菜单已有路径复用 |
+| 任务列表 | `renderList` 识别 `[ ]` / `[x]`，渲染只读 checkbox | 临时页截图：已勾选、未勾选、嵌套、普通条目、表格都对 |
+| 字符数 | docbar 显示 `字符数 · KB · 时间` | jobs 页显示 25,827 字符 |
+| 反向链接 | 宿主 `GET /backlinks?path=` 扫描全部 md，匹配相对链接与 `[[双链]]`；客户端在正文底部列出 `路径:行号` | jobs 页显示「被 5 篇页面引用」并可点；README 显示「被 1 篇页面引用 INDEX.md:7」 |
+
+版本：`package.json` 与 `status.version` 升到 `0.2.0`（demo，未发布 npm / 未打 tag）。
