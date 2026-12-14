@@ -909,6 +909,47 @@ window.__ModuleLoader__.load({
           await loadFile(modal.next)
           return
         }
+        if (modal.kind === 'settings') {
+          const nextRoot = (modal.value || '').trim()
+          if (!nextRoot) return
+          setBusy(true)
+          setError(null)
+          try {
+            const result = await postJson('/settings', { root: nextRoot })
+            setModal(null)
+            setNotice(`正在切换到 ${result.root} …`)
+            let tries = 0
+            const poll = async () => {
+              tries += 1
+              try {
+                const info = await getJson('/status')
+                if (info.root === result.root) {
+                  setStatus(info)
+                  setExpanded(new Set())
+                  setSelected(null)
+                  setDoc(null)
+                  setDraft('')
+                  setDirty(false)
+                  setMode('view')
+                  setPicked(null)
+                  await refresh('')
+                  setNotice(`已切换根目录：${info.root}`)
+                  setTimeout(() => setNotice(null), 3000)
+                  return
+                }
+              } catch {
+                /* plugin may be restarting */
+              }
+              if (tries < 20) setTimeout(poll, 400)
+            }
+            poll()
+          } catch (err) {
+            setError(err.message)
+          } finally {
+            setBusy(false)
+          }
+          return
+        }
         const node = modal.target || picked || (selected ? { path: selected, type: 'file' } : null)
         if (modal.kind === 'delete') {
           if (!node) return
@@ -1085,6 +1126,21 @@ window.__ModuleLoader__.load({
             title: '重新读取目录与当前页面',
             onClick: manualRefresh,
           }, '刷新'),
+          h('button', {
+            type: 'button',
+            className: 'dsk-btn',
+            disabled: busy,
+            title: '知识库根目录设置',
+            onClick: () =>
+              setModal({
+                kind: 'settings',
+                title: '知识库设置',
+                value: status ? status.root : '',
+                placeholder: '例如 D:\\knowledge 或 ~/notes',
+                description: '知识库根目录（绝对路径，可用 ~ 开头）。改完立即切换；旧目录里的文件不会被移动。',
+                confirm: '切换',
+              }),
+          }, '设置'),
           mode === 'edit'
             ? h(
                 React.Fragment,
@@ -1231,7 +1287,7 @@ window.__ModuleLoader__.load({
               placeholder: modal.placeholder,
               confirmText: modal.confirm,
               description: modal.description,
-              showInput: modal.kind === 'new' || modal.kind === 'rename' || modal.kind === 'mkdir' || modal.kind === 'move',
+              showInput: ['new', 'rename', 'mkdir', 'move', 'settings'].includes(modal.kind),
               extraText: modal.extraText,
               onExtra: () => {
                 if (modal.kind === 'unsaved') {

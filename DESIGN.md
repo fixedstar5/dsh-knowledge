@@ -673,3 +673,19 @@ KnowledgePanel
 | 反向链接 | 宿主 `GET /backlinks?path=` 扫描全部 md，匹配相对链接与 `[[双链]]`；客户端在正文底部列出 `路径:行号` | jobs 页显示「被 5 篇页面引用」并可点；README 显示「被 1 篇页面引用 INDEX.md:7」 |
 
 版本：`package.json` 与 `status.version` 升到 `0.2.0`（demo，未发布 npm / 未打 tag）。
+
+### 第六轮（知识库根目录可配置）
+
+现状：默认 `~/.dsh/knowledge`，在 Windows 上即 `C:\Users\Lenovo\.dsh\knowledge`；此前只存在于
+bundle 自带的 `cordis.patch.yml`，profile 里没有覆盖项，也没有界面入口。
+
+| 改动 | 说明 |
+| --- | --- |
+| 宿主 `POST /settings { root }` | 用 `ctx.get('configEditor').edit(ctx.fiber.entry, current => ({...current, root}))` 把新根目录写进 profile 覆盖层；先解析 `~` 与相对路径 |
+| 找不到配置条目时 | 回退到 `editor.entries()` 里 `name === 'dsh-knowledge'` 的条目；都没有则报 `SETTINGS_UNAVAILABLE` |
+| 工具栏「设置」 | 弹窗预填当前绝对路径，提交后轮询 `/status` 直到 `root` 变化，再清空选择、重读目录树 |
+| 切换语义 | 新目录首次使用时自动建 `README.md` / `INDEX.md`；旧目录文件不移动，切回去仍在 |
+
+验证：设置 `D:\dev\kb-test` → 面板提示「已切换根目录: D:\dev\kb-test」，树里出现新建的 INDEX/README，
+profile 的 `cordis.patch.yml` 末尾出现 `id: dsh-knowledge` 的 `root` 覆盖项；再切回
+`C:\Users\Lenovo\.dsh\knowledge`，回到 100 篇页面与之前打开的 README。测试目录已删除。

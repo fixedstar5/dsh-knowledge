@@ -40,6 +40,9 @@
 
 `root` 默认 `~/.dsh/knowledge`；写相对路径时按当前进程目录解析。目录会在首次启动时创建，并写入 `README.md` 与 `INDEX.md`。
 
+也可以不改 YAML：点面板工具栏的「设置」，填绝对路径（或以 `~` 开头）确认即可。值通过 DSH 的
+configEditor 写进 profile 的 `cordis.patch.yml` 覆盖层，插件升级不会丢。切换不会移动旧目录里的文件。
+
 ## 目录约定
 
 ```

@@ -31,6 +31,7 @@ const STATUS_BY_CODE = {
   CONFLICT: 409,
   TOO_LARGE: 413,
   IMPORT_UNAVAILABLE: 503,
+  SETTINGS_UNAVAILABLE: 503,
   IO_ERROR: 500,
 }
 
@@ -151,6 +152,13 @@ export function apply(ctx, config) {
   const root = expandRoot(cfg.root)
   let initError = null
   let toolCount = 0
+  const ownEntry = (() => {
+    try {
+      return ctx.fiber && ctx.fiber.entry
+    } catch {
+      return undefined
+    }
+  })()
 
   try {
     fs.mkdirSync(root, { recursive: true })
@@ -638,6 +646,22 @@ export function apply(ctx, config) {
       if (route === '/rename') return send(res, 200, renameEntry(body.from || '', body.to || ''))
       if (route === '/delete') return send(res, 200, removeEntry(body.path || '', body.permanent === true))
       if (route === '/import') return send(res, 200, importDocs())
+      if (route === '/settings') {
+        const raw = typeof body.root === 'string' ? body.root.trim() : ''
+        if (!raw) throw fail('BAD_REQUEST', '根目录不能为空')
+        const next = expandRoot(raw)
+        const editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined
+        if (!editor || typeof editor.edit !== 'function') throw fail('SETTINGS_UNAVAILABLE', 'configEditor 服务不可用')
+        let entry = ownEntry
+        if (!entry && typeof editor.entries === 'function') {
+          const list = editor.entries() || []
+          entry = list.find((item) => item && item.name === 'dsh-knowledge')
+        }
+        if (!entry) throw fail('SETTINGS_UNAVAILABLE', '找不到本插件的配置条目')
+        if (next === root) return send(res, 200, { root: next, unchanged: true })
+        await editor.edit(entry, (current) => ({ ...(current || {}), root: next }))
+        return send(res, 200, { root: next })
+      }
     }
     return send(res, 404, { error: { code: 'NOT_FOUND', message: `unknown route ${method} ${route}` } })
   }

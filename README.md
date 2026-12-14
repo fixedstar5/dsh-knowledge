@@ -60,6 +60,11 @@ dsh plugin add /path/to/dsh-knowledge
 `root` defaults to `~/.dsh/knowledge`. The directory is created on first activation together with
 `README.md` and `INDEX.md`.
 
+You can change it without editing YAML: click **设置** in the panel toolbar, type an absolute
+path (or one starting with `~`) and confirm. The value is written to the profile's
+`cordis.patch.yml` through DSH's config editor, so it survives plugin upgrades. Switching roots
+does not move existing files — the old directory stays where it is.
+
 ## Layout
 
 ```
