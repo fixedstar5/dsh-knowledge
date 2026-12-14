@@ -26,6 +26,9 @@ editor, no sync service.
 - **Remembers where you were** — the last opened page and expanded folders are restored per
   knowledge root.
 - **Task lists** — `- [ ]` / `- [x]` render as checkboxes; the doc bar shows character count.
+- **LaTeX math** — `$...$`, `$$...$$`, `\(...\)`, `\[...\]` and ```` ```math ```` fences are
+  rendered as MathML via Temml (MIT, inlined). Code spans, code blocks and plain dollar amounts
+  like `$5` are left alone.
 - **One-click import** — copies the Chinese documentation bundled with DSH into `reference/`.
   Re-running is incremental: unchanged pages are skipped, hand-edited pages are never overwritten.
 - **Import your own Markdown** — the toolbar *导入…* dialog can import picked files or a whole
@@ -109,10 +112,10 @@ Paths are relative to `root` and are rejected if they escape it.
 
 ## Development
 
-There is no build step: `index.js` is the Host half, `client.js` is a
-`window.__ModuleLoader__` bundle. After editing either file, re-apply the plugin row
-(**Plugins** → the row → enable) to recompose; client changes reach open pages through
-client HMR.
+`index.js` is the Host half. The Client half is generated: edit `src/client.js`, then run
+`node tools/build-client.mjs` (or `npm run build`) which inlines `vendor/temml.min.js` and writes
+`client.js`. After that, re-apply the plugin row (**Plugins** → the row → enable) to recompose;
+client changes reach open pages through client HMR.
 
 Design notes and the verification log live in [DESIGN.md](DESIGN.md); the original
 research is in [PLAN.md](PLAN.md).

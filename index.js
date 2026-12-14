@@ -440,7 +440,7 @@ export function apply(ctx, config) {
     } catch {
       /* counts are diagnostic only */
     }
-    return { root, docs, dirs, initError, version: '0.3.0', tools: toolCount }
+    return { root, docs, dirs, initError, version: '0.4.0', tools: toolCount }
   }
 
   // ---- import: DSH bundled docs into reference/ ----

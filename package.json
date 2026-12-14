@@ -1,9 +1,12 @@
 {
   "name": "dsh-knowledge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Browse, edit and search a Markdown knowledge base inside DSH.",
   "type": "module",
   "main": "index.js",
+  "scripts": {
+    "build": "node tools/build-client.mjs"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

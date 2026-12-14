@@ -717,3 +717,38 @@ profile 的 `cordis.patch.yml` 末尾出现 `id: dsh-knowledge` 的 `root` 覆�
 | 阅读位置 | `localStorage['dsh-knowledge:pos:' + root] = { 页面路径: scrollTop }`；`.dsk-content` 的 `onScroll` 300ms 防抖写入；`doc / mode / selected` 变化后恢复，恢复后 150ms 内忽略滚动事件避免把 0 写回去；仅 view 模式记录 | 111,648 字符长文滚到「3.2.3 隔离与拦截」→ 切 README 再切回，同一位置；切到插件面板再切回知识库，同一位置 |
 
 清理：测试用的 `imports/` 目录和 `D:\dev\import-test.md` 已删除；`_meta/.trash` 与用户自己的 `01-学习` 未动。
+
+### 第九轮（LaTeX，0.4.0）
+
+选型：**Temml 0.14.1（MIT）**，TeX → MathML。`temml.min.js` 166 KB（比 KaTeX 273 KB + 260 KB 字体 + 25 KB CSS 小得多），
+输出 Chromium 原生 MathML，不需要字体文件。
+
+构建结构变化：
+
+- `src/client.js` 成为客户端源码；`tools/build-client.mjs` 把 `vendor/temml.min.js` 注入源码里的
+  `/*__INLINE_TEMML__*/` 占位符，生成 `client.js`（约 231 KB）。`npm run build` 即运行它。
+- vendor 的 `var temml = function(){...}()` 落在 `factory(require)` 函数作用域内，成为局部变量 `temml`。
+
+解析规则：
+
+| 形式 | 处理 |
+| --- | --- |
+| `$$...$$`（单行或多行） | 块级公式 → `<div class="dsk-math-wrap"><span class="dsk-math-block"><math>…` |
+| `\[...\]`（单行或多行） | 同上 |
+| ```` ```math ```` / ```` ```latex ```` / ```` ```tex ```` | 围栏内容当块级公式，不显示成代码 |
+| `$...$` | 行内公式：开 `$` 后不能是空白，闭 `$` 前不能是空白；`\$` 转义、反引号内不解析 |
+| `\(...\)` | 行内公式 |
+| 段落收集 | 遇到行首 `$$` / `\[` 时截断段落，让块级公式成立 |
+
+渲染：`temml.renderToString(tex, { displayMode, throwOnError: false, annotate: false })` 的结果通过
+`dangerouslySetInnerHTML` 放进 `span.dsk-math-inline` / `span.dsk-math-block`；抛错时回退为
+`code.dsk-math-error` 并带 `title` 显示错误。块级外层 `overflow-x:auto`，长公式可横向滚动。
+math 字体栈 `"Cambria Math", "STIX Two Math", "Noto Sans Math", math`。
+
+验证（临时页 `tmp-math-test.md`，测后已删）：
+
+- 行内 `$E = mc^2$`、`$\frac{a}{b}$`、`\(x^2+y^2=z^2\)` 都渲染出公式
+- `花 $5 买两个，一共 $10` 保持纯文本，没有误判
+- `$$ \int_0^1 x^2 dx = \frac{1}{3} $$` 与 `\[ \begin{pmatrix}…\end{pmatrix} \]` 正常显示
+- ```` ```math ```` 的求和公式渲染，```` ```bash ```` 里的 `$HOME`、`$5` 原样
+- 行内代码 `` `$x$` `` 与转义 `\$10` 均不被渲染
